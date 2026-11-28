@@ -36,9 +36,9 @@ export default function Layout() {
   }, [])
 
   const handleSignOut = React.useCallback(() => {
-    // Purge the JWT cookies so the next visit requires a fresh login
-    // (the backend-side token blacklist is a future improvement — see
-    // /api/token/blacklist/ in settings)
+    // Best-effort server-side blacklist of the refresh token, THEN purge
+    // cookies (fire-and-forget: logout must succeed even offline)
+    API.post('/logout/', {refresh: Cookies.get('refresh_token')}).catch(() => {})
     Cookies.remove('access_token')
     Cookies.remove('refresh_token')
     setAnchorEl(null)

@@ -11,7 +11,7 @@ https://docs.djangoproject.com/en/5.1/ref/settings/
 """
 
 from pathlib import Path
-from back.keyconfig import Database, CaseDirectory,Redis,CRSF,CeleryWorker
+from back.keyconfig import Database, CaseDirectory,Redis,CSRF,CeleryWorker
 from datetime import timedelta
 import os
 
@@ -120,7 +120,7 @@ CORS_ALLOW_METHODS = (
 )
 
 CSRF_TRUSTED_ORIGINS = [
-    CRSF.ORIGINS
+    CSRF.ORIGINS
 ]
 
 ROOT_URLCONF = 'back.urls'

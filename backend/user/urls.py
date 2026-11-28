@@ -4,6 +4,7 @@ from . import views
 
 urlpatterns = [
     path("users/me/", views.MyProfileView.as_view(), name="my_profile"),
+    path("logout/", views.LogoutView.as_view(), name="logout"),
     path("users/", views.UserManagementView.as_view(), name="user_management"),
     path("users/<slug:username>/role/", views.ProfileRoleView.as_view(), name="profile_role"),
     path("users/<slug:username>/", views.UserDetailView.as_view(), name="user_detail"),

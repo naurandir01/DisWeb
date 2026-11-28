@@ -1,20 +1,8 @@
-def convertOperator(operator):
-    match operator:
-        case 'contains':
-            return '__contains'
-        case 'startsWith':
-            return '__startswith'
-        case 'endsWith':
-            return '__endswith'
-        case 'equals':
-            return '__exact'
-        case 'notEquals':
-            return '__iexact'
-        case 'doesNotContain':
-            return '__contains'
-        case 'isEmpty':
-            return '__exact'
-        case 'isNotEmpty':
-            return '__exact'
-        case 'isAnyOf':
-            return '__in'
+# backend/back/database.py
+"""DEPRECATED — superseded by back/filters.py (sprint 1).
+
+The original ConvertOperator mapped operators incorrectly
+(doesNotContain -> __contains, isEmpty -> __exact) and enabled ORM
+injection through unchecked filter fields. No view imports this module
+anymore; kept only as a historical marker until cleanup, then removable.
+"""

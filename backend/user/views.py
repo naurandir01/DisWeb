@@ -7,6 +7,41 @@ from back.roles import IsAdminRole
 from user.models import AuditLog, Profile, IntegritySetting
 from django.contrib.auth.models import User
 from django.db.models import Q
+from rest_framework.views import APIView
+from rest_framework.response import Response
+from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.exceptions import TokenError
+
+
+class LogoutView(APIView):
+    """POST {refresh: <refresh_token>} — blacklists the refresh token.
+
+    Without this, signing out only clears cookies client-side while the
+    refresh token stays valid server-side until expiry (24h): a stolen or
+    leftover token could mint new access tokens. With ROTATE_REFRESH_TOKENS +
+    BLACKLIST_AFTER_ROTATION (already enabled in settings), blacklisting here
+    closes the loop.
+    """
+    permission_classes = []  # the token itself is the credential
+
+    def post(self, request):
+        raw = request.data.get("refresh")
+        if not raw:
+            return Response({"detail": "refresh token required"},
+                            status=status.HTTP_400_BAD_REQUEST)
+        try:
+            RefreshToken(raw).blacklist()
+        except TokenError:
+            # Invalid/expired/blacklisted token: logout is idempotent, treat
+            # as success so the client can always clean up.
+            pass
+        AuditLog.log(
+            action="LOGOUT",
+            target="jwt_refresh_blacklisted",
+            user=request.user if request.user.is_authenticated else None,
+            ip_address=request.META.get("REMOTE_ADDR"),
+        )
+        return Response({"detail": "logged out"})
 
 
 class MyProfileView(BaseApiView):

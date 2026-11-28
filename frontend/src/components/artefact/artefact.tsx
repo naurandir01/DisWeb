@@ -1,7 +1,8 @@
 // frontend/src/components/artefact/artefact.tsx
 'use client'
 import { TabContext, TabList, TabPanel } from '@mui/lab';
-import { Box, Tab, Typography } from '@mui/material';
+import { Box, InputAdornment, Stack, Tab, TextField, Typography } from '@mui/material';
+import { Clear, Search } from '@mui/icons-material';
 import * as React from 'react';
 import ArtefactDataGrid from './artefactdatagrid';
 import Hayabusa from './hayabusa';
@@ -27,6 +28,21 @@ export default function Artefact(props: any){
     const [source,setSource] = React.useState(props.source)
     const [value,setValue] = React.useState('browser.history')
 
+    // Quick-jump search: filters the plugin tab list
+    const [tabSearch, setTabSearch] = React.useState('')
+
+    const allPlugins = React.useMemo(() =>
+        source.source_plugins
+            .filter((artefact: any) => !plugins_not_to_show_list.includes(artefact.name))
+            .sort((a: any, b: any) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+    , [source.source_plugins])
+
+    const visiblePlugins = React.useMemo(() =>
+        tabSearch
+            ? allPlugins.filter((a: any) => a.name.toLowerCase().includes(tabSearch.toLowerCase()))
+            : allPlugins
+    , [allPlugins, tabSearch])
+
     // PERF: only mount the TabPanel content of tabs the user has actually
     // opened. Previously EVERY tab mounted on page load, firing ~2 HTTP
     // requests (Meilisearch + task status) per plugin simultaneously.
@@ -45,64 +61,103 @@ export default function Artefact(props: any){
     }
 
     return(
-            <Box sx={{flexGrow:1,display:'flex',flex:1,maxWidth:'100%'}}>
-                <TabContext value={value} >
-                    <TabList onChange={handleChange} orientation='vertical' variant="scrollable" sx={{borderRight:1, borderColor:'divider',minwidth:250}}>
+        <Box sx={{flexGrow:1, display:'flex', flex:1, maxWidth:'100%', height:'calc(100vh - 120px)', overflow:'hidden'}}>
+            <TabContext value={value} >
+                {/* Left column: quick-jump search + scrollable plugin list */}
+                <Stack sx={{minWidth:230, maxWidth:280, borderRight:1, borderColor:'divider', height:'100%'}}>
+                    <TextField
+                        size="small"
+                        placeholder="Search a plugin…"
+                        value={tabSearch}
+                        onChange={(e) => setTabSearch(e.target.value)}
+                        sx={{m: 1}}
+                        slotProps={{
+                            input: {
+                                startAdornment: (
+                                    <InputAdornment position="start">
+                                        <Search fontSize="small" color="action"/>
+                                    </InputAdornment>
+                                ),
+                                endAdornment: tabSearch ? (
+                                    <InputAdornment position="end">
+                                        <Clear fontSize="small"
+                                               sx={{cursor:'pointer', color:'text.secondary'}}
+                                               onClick={() => setTabSearch('')}/>
+                                    </InputAdornment>
+                                ) : undefined,
+                            },
+                        }}
+                    />
+                    <TabList
+                        onChange={handleChange}
+                        orientation='vertical'
+                        variant="scrollable"
+                        scrollButtons
+                        sx={{
+                            flexGrow:1,
+                            overflowY:'auto',
+                            '& .MuiTabs-indicator': {display:'none'},
+                        }}
+                    >
                         {
-                            source.source_plugins
-                                .filter((artefact: any) =>!plugins_not_to_show_list.includes(artefact.name))
-                                .sort((a: any, b: any) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
-                                .map((artefact: any)=>{
+                            visiblePlugins.map((artefact: any)=>{
                                 return(
-                                    <Tab label={<Typography variant="caption">{artefact.name}</Typography>} value={artefact.name} key={source.source_name+'-'+artefact.name}/>
+                                    <Tab label={<Typography variant="caption" noWrap>{artefact.name}</Typography>} value={artefact.name} key={source.source_name+'-'+artefact.name}/>
                                 )
                             })
                         }
                         {
-                            source.source_os == 'windows' ? <Tab label='hayabusa' value={'hayabusa'} key={source.source_name+'-hayabusa'}/>:null
+                            (!tabSearch || 'hayabusa'.includes(tabSearch.toLowerCase())) && source.source_os == 'windows'
+                                ? <Tab label='hayabusa' value={'hayabusa'} key={source.source_name+'-hayabusa'}/>
+                                : null
+                        }
+                        {
+                            visiblePlugins.length === 0 && (!source.source_os || !source.source_os.startsWith('win')) &&
+                            <Typography variant="caption" color="text.secondary" sx={{p:2}}>No plugin matches “{tabSearch}”</Typography>
                         }
                     </TabList>
-                    {
-                         source.source_plugins
-                            .filter((artefact: any) =>!plugins_not_to_show_panel.includes(artefact.name))
-                            .sort((a: any, b: any) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
-                            .map((artefact: any)=>{
-                                return(
-                                    // Mount only visited tabs: avoids fetching every
-                                    // plugin's data when the page opens
-                                    visitedTabs.has(artefact.name) ?
-                                    <TabPanel value={artefact.name} key={'columns-'+artefact.name} sx={{width:'95%'}}>
-                                        <ArtefactDataGrid source={props.source} id={artefact.name} columns={[]} artefact={artefact}/>
-                                    </TabPanel>
-                                    :null
-                                )
-                            })
-                    }
-                    {
-                        source.source_os == 'windows' && visitedTabs.has('hayabusa') ?
-                            <TabPanel value={'hayabusa'} key={'hayabusa'} >
-                                <Hayabusa source={props.source}/>
-                            </TabPanel>:null
-                    }
-                    {
-                        source.source_os == 'windows' && visitedTabs.has('regf') ?
-                            <TabPanel value={'regf'} key={'regf'} >
-                                <Registry source={props.source}/>
-                            </TabPanel>:null
-                    }
-                    {
-                        source.source_os == 'windows' && visitedTabs.has('evtx') ?
-                            <TabPanel value={'evtx'} key={'evtx'} >
-                                <Events source={props.source}/>
-                            </TabPanel>:null
-                    }
-                    {
-                        source.source_os == 'windows' && visitedTabs.has('sru.network_data') ?
-                            <TabPanel value={'sru.network_data'} key={'sru.network_data'} >
-                                <SruNetwork source={props.source}/>
-                            </TabPanel>:null
-                    }
-                </TabContext>
-            </Box>
+                </Stack>
+                {
+                     source.source_plugins
+                        .filter((artefact: any) =>!plugins_not_to_show_panel.includes(artefact.name))
+                        .sort((a: any, b: any) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+                        .map((artefact: any)=>{
+                            return(
+                                // Mount only visited tabs: avoids fetching every
+                                // plugin's data when the page opens
+                                visitedTabs.has(artefact.name) ?
+                                <TabPanel value={artefact.name} key={'columns-'+artefact.name} sx={{width:'95%', height:'100%', overflow:'auto', p:1.5}}>
+                                    <ArtefactDataGrid source={props.source} id={artefact.name} columns={[]} artefact={artefact}/>
+                                </TabPanel>
+                                :null
+                            )
+                        })
+                }
+                {
+                    source.source_os == 'windows' && visitedTabs.has('hayabusa') ?
+                        <TabPanel value={'hayabusa'} key={'hayabusa'} sx={{width:'95%', height:'100%', overflow:'auto', p:1.5}}>
+                            <Hayabusa source={props.source}/>
+                        </TabPanel>:null
+                }
+                {
+                    source.source_os == 'windows' && visitedTabs.has('regf') ?
+                        <TabPanel value={'regf'} key={'regf'} sx={{width:'95%', height:'100%', overflow:'auto', p:1.5}}>
+                            <Registry source={props.source}/>
+                        </TabPanel>:null
+                }
+                {
+                    source.source_os == 'windows' && visitedTabs.has('evtx') ?
+                        <TabPanel value={'evtx'} key={'evtx'} sx={{width:'95%', height:'100%', overflow:'auto', p:1.5}}>
+                            <Events source={props.source}/>
+                        </TabPanel>:null
+                }
+                {
+                    source.source_os == 'windows' && visitedTabs.has('sru.network_data') ?
+                        <TabPanel value={'sru.network_data'} key={'sru.network_data'} sx={{width:'95%', height:'100%', overflow:'auto', p:1.5}}>
+                            <SruNetwork source={props.source}/>
+                        </TabPanel>:null
+                }
+            </TabContext>
+        </Box>
     )
 }
