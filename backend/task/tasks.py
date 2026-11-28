@@ -56,6 +56,16 @@ class CustomTask(CeleryTask):
             task_instance = Task.objects.get(id_task=task_id)  # Get the Task instance using the Celery task ID
             task_instance.task_status = "SUCCESS"  # Update the status
             task_instance.save()
+            # REALTIME: notify every connected client that this analysis
+            # finished (UIs can stop polling and refresh their grid)
+            from back.realtime import emit_task_event
+            emit_task_event(
+                "SUCCESS",
+                task_type=task_instance.task_type,
+                source_id=task_instance.task_src_id,
+                case_id=task_instance.task_case_id,
+                task_id=task_id,
+            )
         except ObjectDoesNotExist:
             logger.warning("Task with ID %s does not exist (on_success).", task_id)
         return super().on_success(retval, task_id, args, kwargs)
@@ -71,6 +81,16 @@ class CustomTask(CeleryTask):
             logger.error(
                 "Task %s (id=%s) FAILED on source %s: %s",
                 task_instance.task_type, task_id, task_instance.task_src_id, exc,
+            )
+            # REALTIME: task failure notification (everyone: an analyst must
+            # know that the analysis they launched did not produce results)
+            from back.realtime import emit_task_event
+            emit_task_event(
+                "FAILED",
+                task_type=task_instance.task_type,
+                source_id=task_instance.task_src_id,
+                case_id=task_instance.task_case_id,
+                task_id=task_id,
             )
         except ObjectDoesNotExist:
             logger.warning("Task with ID %s does not exist (on_failure).", task_id)

@@ -186,8 +186,14 @@ AUTH_PASSWORD_VALIDATORS = [
 ]
 
 CHANNEL_LAYERS = {
-    'default': {
-        'BACKEND': 'channels.layers.InMemoryChannelLayer',
+    "default": {
+        # REALTIME: Redis layer REQUIRED — the workers (Celery) and the ASGI
+        # server are different processes; the in-memory layer could never
+        # deliver cross-process events.
+        "BACKEND": "channels_redis.core.RedisChannelLayer",
+        "CONFIG": {
+            "hosts": [{"host": Redis.HOST, "port": int(Redis.PORT), "db": 0}],
+        },
     },
 }
 
@@ -246,6 +252,10 @@ LOGGING = {
         "meilisearch": {"level": "WARNING"},
         "celery": {"level": "INFO"},
         "dissect": {"level": "WARNING"},
+        # REALTIME: channels/daphne errors must surface (silent 500s otherwise)
+        "channels": {"level": "DEBUG"},
+        "daphne": {"level": "INFO"},
+        "twisted": {"level": "WARNING"},
     },
 }
 

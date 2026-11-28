@@ -56,6 +56,15 @@ def _verify_source(source_id: str) -> str:
             "— evidence may have been altered.",
             source_id, src.source_hash_sha256, current,
         )
+        # REALTIME: push a red alert to every connected ADMIN instantly —
+        # the crown jewel event of the whole notification system.
+        from back.realtime import emit_integrity_alert
+        emit_integrity_alert(
+            source_id=source_id,
+            source_name=src.source_name,
+            recorded_hash=src.source_hash_sha256,
+            current_hash=current,
+        )
     else:
         logger.info("Integrity verified for source %s (sha256 ok).", source_id)
 

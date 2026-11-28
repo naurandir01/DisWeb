@@ -1,13 +1,14 @@
 'use client'
 import * as React from 'react';
-import { Alert, Card, Collapse, Divider, Snackbar, Tooltip, Typography } from '@mui/material';
-import { DataGrid, GridColDef, GridFilterModel,GridPaginationModel, GridSortModel,useGridApiContext,ToolbarButton,
+import { Alert, Card, Collapse, Divider, Tooltip, Typography } from '@mui/material';
+import { DataGrid, GridColDef, GridFilterModel,GridPaginationModel, GridSortModel,
   ColumnsPanelTrigger,
   FilterPanelTrigger,
-  Toolbar,} from '@mui/x-data-grid';
+  Toolbar,ToolbarButton} from '@mui/x-data-grid';
 import { CheckCircle,Error,MenuBook,NotStarted} from '@mui/icons-material';
 import { CircularProgress} from '@mui/material';
-import { taskAPI,artefactAPI } from '../api/api';
+import { artefactAPI } from '../api/api';
+import { useTaskStatus } from '../parametre/usetaskstatus';
 import ViewColumnIcon from '@mui/icons-material/ViewColumn';
 import FilterListIcon from '@mui/icons-material/FilterList';
 import Badge from '@mui/material/Badge';
@@ -100,7 +101,11 @@ export default function ArtefactDataGrid(props: any){
     const [source] = React.useState(props.source)
     const [searchQuery,setSearchQuery] = React.useState<any[]>([])
 
-    const [taskStatus,setTaskStatus] = React.useState({task_status:'NOT FOUND'})
+    // PHASE 2: push-first task status via the shared hook — no polling loop
+    // while the WebSocket is up; the grid auto-reloads when the analysis ends
+    const { status: taskStatus } = useTaskStatus(source.id_source, props.artefact.name, {
+        onDataReady: () => setRefreshTick(t => t + 1),
+    })
 
     const [paginationModel,setPaginationModel] = React.useState<GridPaginationModel>({page:0,pageSize:100})
     const [filterModel,setFilterModel] = React.useState<GridFilterModel>({items:[],quickFilterValues:[]})
@@ -170,27 +175,9 @@ export default function ArtefactDataGrid(props: any){
         return ()=>{ clearTimeout(timer); active = false }
     },[paginationModel,filterModel,sortModel,refreshTick])
 
-    // Poll the task status; auto-refresh the grid when a pending task completes
-    React.useEffect(()=>{
-        let cancelled = false
-        const fechData = async () =>{
-            try {
-                const res = await  taskAPI.getSourceTask(source.id_source,props.artefact.name)
-                if (!cancelled) setTaskStatus(res.data)
-
-                // Auto-refresh when the pending analysis finishes
-                if (!cancelled && res.data.task_status === 'PENDING') {
-                    setTimeout(fechData, 5000)
-                } else if (!cancelled && taskStatus.task_status === 'PENDING' && res.data.task_status === 'SUCCESS') {
-                    setRefreshTick(t=>t+1)  // trigger a data reload
-                }
-            } catch (error){
-                console.error("Error fetching task "+props.artefact.name, error)
-            }
-        };
-        fechData();
-        return ()=>{ cancelled = true }
-    },[])
+    // NOTE: the polling loop that lived here was replaced by useTaskStatus
+    // (push-first via WebSocket, 5s polling only as fallback when the WS is
+    // down). The grid reloads via refreshTick when the analysis completes.
 
     function CustomToolbar(){
         return(
@@ -199,19 +186,19 @@ export default function ArtefactDataGrid(props: any){
                     <MenuBook fontSize="small"/>
                 </Tooltip>
                 {
-                        taskStatus.task_status === 'NOT FOUND' ?
+                        taskStatus === 'NOT FOUND' ?
                             <Tooltip title="Analysis not started yet">
                                 <NotStarted fontSize="small" color="primary" />
                             </Tooltip>
-                        : taskStatus.task_status === 'PENDING' ?
+                        : taskStatus === 'PENDING' ?
                             <Tooltip title="Analysis running...">
                                 <CircularProgress size="16px"/>
                             </Tooltip>
-                        : taskStatus.task_status === 'SUCCESS' ?
+                        : taskStatus === 'SUCCESS' ?
                             <Tooltip title="Analysis completed">
                                 <CheckCircle fontSize="small" color="success" />
                             </Tooltip>
-                        : taskStatus.task_status === 'FAILED' ?
+                        : taskStatus === 'FAILED' ?
                             <Tooltip title="Analysis failed">
                                 <Error fontSize="small" color="error"/>
                             </Tooltip>
@@ -270,9 +257,9 @@ export default function ArtefactDataGrid(props: any){
                 onSortModelChange={setSortModel}
                 sortModel={sortModel}
 
-                localeText={{ noRowsLabel: taskStatus.task_status === 'NOT FOUND'
+                localeText={{ noRowsLabel: taskStatus === 'NOT FOUND'
                     ? 'No data yet — click to launch the analysis'
-                    : taskStatus.task_status === 'PENDING'
+                    : taskStatus === 'PENDING'
                     ? 'Analysis in progress...'
                     : 'No records' }}
                 />

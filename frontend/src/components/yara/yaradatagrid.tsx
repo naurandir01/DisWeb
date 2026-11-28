@@ -6,9 +6,7 @@ import { DataGrid, GridColDef } from '@mui/x-data-grid';
 import { CheckCircle, Error as ErrorIcon, PlayArrow, NotStarted } from '@mui/icons-material';
 import { useSessionStorageState, useNotifications } from '@toolpad/core';
 import { yaraAPI } from '../api/api';
-import { taskAPI } from '../api/api';
-
-type TaskStatus = 'NOT FOUND' | 'PENDING' | 'SUCCESS' | 'FAILED' | '';
+import { useTaskStatus, type TaskStatus } from '../parametre/usetaskstatus';
 
 const SIZE_PRESETS = [
     { label: 'Small files (< 1 MB)', value: 1_000_000 },
@@ -21,17 +19,27 @@ export default function YaraDataGrid(props: any){
     const source = props.source
     const [listYaraRules] = useSessionStorageState('listyararules', '[]')
     const [currentYaraRule, setCurrentYaraRule] = React.useState<any>(null)
-    const [currentYaraRuleStatus, setCurrentYaraRuleStatus] = React.useState<TaskStatus>('')
     const [currentYaraRuleResults, setCurrentYaraRuleResults] = React.useState<any[]>([])
     const [currentYaraRuleSize, setCurrentYaraRuleSize] = React.useState<number>(100_000_000)
     const [isLaunching, setIsLaunching] = React.useState(false)
     const [error, setError] = React.useState<string | null>(null)
     const notification = useNotifications()
 
+    // PHASE 2: push-first status. The task type is per-rule ('yara_<name>');
+    // the hook re-initializes when the selected rule changes and its
+    // onDataReady reloads the scan results exactly at completion.
+    const { status: currentYaraRuleStatus, markPending } = useTaskStatus(
+        source.id_source,
+        currentYaraRule ? 'yara_' + currentYaraRule.yararule_name : 'yara__none',
+        { onDataReady: () => { loadResultsRef.current?.() } },
+    )
+
     // FIX: defensive parse of the session-stored rule list
     const yaraRules: any[] = React.useMemo(() => {
         try { return JSON.parse(listYaraRules || '[]') } catch { return [] }
     }, [listYaraRules])
+
+    const loadResultsRef = React.useRef<(() => void) | null>(null)
 
     const loadResults = React.useCallback(async () => {
         if (!currentYaraRule) return
@@ -47,35 +55,11 @@ export default function YaraDataGrid(props: any){
         }
     }, [source.id_source, currentYaraRule])
 
-    // FIX: polling was missing — a PENDING scan stayed PENDING forever in
-    // the UI until the rule was re-selected. Single chained polling loop
-    // (same pattern as the plugins), stops on terminal states.
-    React.useEffect(() => {
-        if (!currentYaraRule) return
-        let cancelled = false
-        let timer: ReturnType<typeof setTimeout>
+    loadResultsRef.current = loadResults
 
-        const tick = async () => {
-            try {
-                const res = await taskAPI.getSourceTask(source.id_source, 'yara_' + currentYaraRule.yararule_name)
-                if (cancelled) return
-                const next: TaskStatus = res.data.task_status ?? 'NOT FOUND'
-                setCurrentYaraRuleStatus(next)
-                if (next === 'SUCCESS') {
-                    await loadResults()
-                    return // stop polling
-                }
-                if (next !== 'FAILED') {
-                    timer = setTimeout(tick, 5000)
-                }
-            } catch {
-                if (!cancelled) timer = setTimeout(tick, 5000) // transient errors: keep trying
-            }
-        }
-        tick()
-
-        return () => { cancelled = true; clearTimeout(timer) }
-    }, [source.id_source, currentYaraRule, loadResults])
+    // NOTE: the polling loop that lived here was replaced by useTaskStatus —
+    // push-first via WebSocket, 5s polling only as fallback when the WS is
+    // down. On completion, the hook's onDataReady reloads the scan results.
 
     // FIX: try/catch around a promise catches nothing — errors are now
     // awaited and surfaced; double-launch guarded; PENDING re-launch blocked.
@@ -88,7 +72,7 @@ export default function YaraDataGrid(props: any){
             await yaraAPI.runYaraScanOnSource(source.id_source, currentYaraRule.id_yararule, currentYaraRuleSize)
             notification.show('YARA scan "' + currentYaraRule.yararule_name + '" launched',
                 { autoHideDuration: 3000, severity: 'success' })
-            setCurrentYaraRuleStatus('PENDING')
+            markPending()
             setCurrentYaraRuleResults([])
         } catch (e: any) {
             if (e?.response?.status === 404) {
@@ -142,7 +126,6 @@ export default function YaraDataGrid(props: any){
                         onChange={(e) => {
                             const rule = yaraRules.find(r => r.id_yararule === e.target.value) ?? null
                             setCurrentYaraRule(rule)
-                            setCurrentYaraRuleStatus('')
                             setCurrentYaraRuleResults([])
                             setError(null)
                         }}

@@ -9,6 +9,7 @@ services:
   disweb-redis:
     image: redis
     container_name: disweb-redis
+
     ports:
     - '6379:6379'
 
@@ -46,10 +47,40 @@ services:
     depends_on:
       disweb-worker:
         condition: service_started
-      disweb-psql:
-        condition: service_healthy
-      disweb-redis:
-        condition: service_started
+
+  disweb-websocket:
+    # REALTIME: dedicated ASGI server hosting the Channels consumers.
+    # gunicorn (disweb-backend) is WSGI and cannot speak WebSocket, so the
+    # ASGI app (back.asgi) runs here under daphne, sharing the same image.
+    build:
+      context: backend
+    command: daphne -b 0.0.0.0 -p 5003 back.asgi:application
+    env_file:
+      - .env
+
+    environment:
+      - RUN_MIGRATIONS=false
+      - CELERY_BROKER_URL
+      - SQLALCHEMY_DATABASE_URI
+      - POSTGRES_USER
+      - POSTGRES_PASSWORD
+      - POSTGRES_DB
+      - POSTGRES_URL
+      - CASE_DIR
+      - REDIS_HOST
+      - REDIS_PORT
+      - DJANGO_SECRET_KEY
+      - DJANGO_DEBUG
+      - DJANGO_ALLOWED_HOSTS
+      - FRONTEND_ORIGIN
+      - MEILI_HOST
+      - MEILI_MASTER_KEY
+    depends_on:
+      - disweb-psql
+      - disweb-redis
+    deploy:
+      mode: replicated
+      replicas: 1
 
   disweb-worker:
     image: disweb_backend:${APP_VERSION}
@@ -106,10 +137,12 @@ services:
     depends_on:
       - disweb-rabbitmq
       - disweb-psql
+
   disweb-psql:
     image: postgres:16-alpine
     container_name: disweb-db
     command: postgres -c config_file=/etc/postgresql/postgresql.conf
+
     ports:
       - "5432:5432"
     env_file:

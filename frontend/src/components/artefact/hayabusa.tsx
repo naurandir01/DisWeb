@@ -5,7 +5,8 @@ import { Alert, Box, Chip, Stack, Tooltip, Typography } from '@mui/material';
 import { DataGrid, GridColDef, GridFilterModel, GridPaginationModel, GridSortModel } from '@mui/x-data-grid';
 import { CheckCircle, Error, NotStarted } from '@mui/icons-material';
 import { CircularProgress } from '@mui/material';
-import { artefactAPI, taskAPI } from '../api/api';
+import { artefactAPI } from '../api/api';
+import { useTaskStatus } from '../parametre/usetaskstatus';
 
 function ConvertOperator(filterModel: GridFilterModel){
     switch(filterModel.items[0].operator){
@@ -49,7 +50,12 @@ function levelColor(level: any) {
 export default function Hayabusa(props: any){
     const source = props.source
 
-    const [taskStatus, setTaskStatus] = React.useState<any>({task_status: 'NOT FOUND'})
+    // PHASE 2: push-first status via the shared hook — no polling loop while
+    // the WebSocket is up; the grid reloads when the analysis completes.
+    const [reloadDataTick, setReloadDataTick] = React.useState(0)
+    const { status: taskStatus } = useTaskStatus(source.id_source, 'hayabusa', {
+        onDataReady: () => setReloadDataTick(t => t + 1),
+    })
 
     const [paginationModel, setPaginationModel] = React.useState<GridPaginationModel>({page: 0, pageSize: 100})
     const [filterModel, setFilterModel] = React.useState<GridFilterModel>({items: [], quickFilterValues: []})
@@ -95,27 +101,8 @@ export default function Hayabusa(props: any){
           }},
     ]
 
-    // Polling: status was frozen at mount — auto-refresh the grid when the
-    // hayabusa analysis completes
-    React.useEffect(() => {
-        let cancelled = false
-        let timer: ReturnType<typeof setTimeout>
-        const tick = async () => {
-            try {
-                const res = await taskAPI.getSourceTask(source.id_source, 'hayabusa')
-                if (cancelled) return
-                const next = res.data.task_status ?? 'NOT FOUND'
-                setTaskStatus({task_status: next})
-                if (next === 'PENDING') timer = setTimeout(tick, 5000)
-            } catch (e) {
-                console.error('Error fetching the hayabusa task', e)
-            }
-        }
-        tick()
-        return () => { cancelled = true; clearTimeout(timer) }
-    }, [source.id_source])
-
-    // Real debounce + loading + errors
+    // Real debounce + loading + errors; re-runs when the analysis completes
+    // (reloadDataTick bumped by the WebSocket-driven task status)
     React.useEffect(() => {
         let active = true
         const timer = setTimeout(() => {
@@ -144,21 +131,21 @@ export default function Hayabusa(props: any){
             })()
         }, 300)
         return () => { clearTimeout(timer); active = false }
-    }, [paginationModel, filterModel, source.id_source])
+    }, [paginationModel, filterModel, source.id_source, reloadDataTick])
 
     const statusBadge = (
         <Tooltip title={
-            taskStatus.task_status === 'NOT FOUND' ? 'Hayabusa analysis not started'
-            : taskStatus.task_status === 'PENDING' ? 'Hayabusa analysis running…'
-            : taskStatus.task_status === 'SUCCESS' ? 'Hayabusa analysis completed'
+            taskStatus === 'NOT FOUND' ? 'Hayabusa analysis not started'
+            : taskStatus === 'PENDING' ? 'Hayabusa analysis running…'
+            : taskStatus === 'SUCCESS' ? 'Hayabusa analysis completed'
             : 'Hayabusa analysis failed'
         }>
             <span>
-                {taskStatus.task_status === 'NOT FOUND' ?
+                {taskStatus === 'NOT FOUND' ?
                     <NotStarted color="primary"/>
-                : taskStatus.task_status === 'PENDING' ?
+                : taskStatus === 'PENDING' ?
                     <CircularProgress size={22}/>
-                : taskStatus.task_status === 'SUCCESS' ?
+                : taskStatus === 'SUCCESS' ?
                     <CheckCircle color="success"/>
                 : <Error color="error"/>}
             </span>
@@ -173,7 +160,7 @@ export default function Hayabusa(props: any){
                     {rowCount.toLocaleString()} findings
                 </Typography>
             )}
-            {taskStatus.task_status === 'PENDING' && (
+            {taskStatus === 'PENDING' && (
                 <Chip size="small" color="info" variant="outlined" label="Analysis in progress — results will load automatically"/>
             )}
             <Box sx={{flexGrow: 1, width: '100%'}}>
@@ -197,9 +184,9 @@ export default function Hayabusa(props: any){
                         sortingMode="server"
                         onSortModelChange={setSortModel}
                         sortModel={sortModel}
-                        localeText={{ noRowsLabel: taskStatus.task_status === 'PENDING'
+                        localeText={{ noRowsLabel: taskStatus === 'PENDING'
                             ? 'Hayabusa analysis in progress…'
-                            : taskStatus.task_status === 'NOT FOUND'
+                            : taskStatus === 'NOT FOUND'
                             ? 'No data — launch the Hayabusa analysis first'
                             : 'No findings' }}
                     />

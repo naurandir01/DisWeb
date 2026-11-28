@@ -29,3 +29,5 @@ docutils
 meilisearch
 drf-yasg
 channels
+channels-redis
+daphne

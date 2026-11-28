@@ -1,12 +1,12 @@
 // frontend/src/components/artefact/event.tsx
 'use client'
 import * as React from 'react';
-import { Alert, Box, Card, CardContent, CardHeader, Chip, Divider, Grid, Stack, Tooltip, Typography } from '@mui/material';
+import { Alert, Card, CardContent, CardHeader, Chip, Grid, Stack, Tooltip, Typography } from '@mui/material';
 import { DataGrid, GridColDef, GridFilterModel, GridPaginationModel, GridSortModel } from '@mui/x-data-grid';
 import { CheckCircle, Error, NotStarted } from '@mui/icons-material';
 import { CircularProgress } from '@mui/material';
-import { useSessionStorageState } from '@toolpad/core';
-import { sourceAPI, taskAPI, artefactAPI } from '../api/api';
+import { artefactAPI } from '../api/api';
+import { useTaskStatus } from '../parametre/usetaskstatus';
 
 function ConvertOperator(filterModel: GridFilterModel){
     switch(filterModel.items[0].operator){
@@ -64,9 +64,7 @@ const KNOWN_EVENT_IDS: Record<string, string> = {
 }
 
 export default function Events(props: any){
-    const [currentCas, setCurrentCas] = useSessionStorageState('cas','')
     const source = props.source
-    const [taskStatus, setTaskStatus] = React.useState<any>({task_status: 'NOT FOUND'})
     const [selectedRow, setSelectedRow] = React.useState<any>({});
     const [paginationModel, setPaginationModel] = React.useState<GridPaginationModel>({page: 0, pageSize: 100})
     const [filterModel, setFilterModel] = React.useState<GridFilterModel>({items: [], quickFilterValues: []})
@@ -76,8 +74,16 @@ export default function Events(props: any){
     const [rowsCount, setRowsCount] = React.useState(-1)
     const [isLoading, setIsLoading] = React.useState(false)
     const [error, setError] = React.useState<string | null>(null)
+    const [reloadDataTick, setReloadDataTick] = React.useState(0)
 
     const defaultfilter = "source = '" + source.id_source + "' AND plugin = 'evtx'"
+
+    // PHASE 2: push-first status. When the evtx analysis finishes (WebSocket
+    // push, or polling while the WS is down), bump reloadDataTick so the
+    // grid reloads its data — exactly one reload, right at completion time.
+    const { status: taskStatus } = useTaskStatus(source.id_source, 'evtx', {
+        onDataReady: () => setReloadDataTick(t => t + 1),
+    })
 
     const columns: GridColDef[] = [
         {
@@ -133,29 +139,6 @@ export default function Events(props: any){
           ) },
     ]
 
-    // FIX: polling on the evtx task — the status was frozen at mount;
-    // when the analysis finished, the grid never auto-refreshed.
-    React.useEffect(() => {
-        let cancelled = false
-        let timer: ReturnType<typeof setTimeout>
-
-        const tick = async () => {
-            try {
-                const res = await taskAPI.getSourceTask(source.id_source, 'evtx')
-                if (cancelled) return
-                const next = res.data.task_status ?? 'NOT FOUND'
-                setTaskStatus({task_status: next})
-                if (next === 'PENDING') {
-                    timer = setTimeout(tick, 5000)
-                }
-            } catch (e) {
-                console.error('Error fetching the evtx task', e)
-            }
-        }
-        tick()
-        return () => { cancelled = true; clearTimeout(timer) }
-    }, [source.id_source])
-
     // FIX: real debounce + cancellation + loading + errors + rowCount
     React.useEffect(() => {
         let active = true
@@ -185,7 +168,7 @@ export default function Events(props: any){
             })()
         }, 300)
         return () => { clearTimeout(timer); active = false }
-    }, [paginationModel, filterModel, source.id_source])
+    }, [paginationModel, filterModel, source.id_source, reloadDataTick])
 
     const notToDisplay = ['id', 'domain', 'source', 'case', 'plugin', 'generated', 'classification']
 
@@ -196,16 +179,16 @@ export default function Events(props: any){
             <CardHeader
                 avatar={
                     <Tooltip title={
-                        taskStatus.task_status === 'NOT FOUND' ? 'EVTX analysis not started'
-                        : taskStatus.task_status === 'PENDING' ? 'EVTX analysis running…'
-                        : taskStatus.task_status === 'SUCCESS' ? 'EVTX analysis completed'
+                        taskStatus === 'NOT FOUND' ? 'EVTX analysis not started'
+                        : taskStatus === 'PENDING' ? 'EVTX analysis running…'
+                        : taskStatus === 'SUCCESS' ? 'EVTX analysis completed'
                         : 'EVTX analysis failed'
                     }>
-                        {taskStatus.task_status === 'NOT FOUND' ?
+                        {taskStatus === 'NOT FOUND' ?
                             <NotStarted fontSize="large" color="primary"/>
-                        : taskStatus.task_status === 'PENDING' ?
+                        : taskStatus === 'PENDING' ?
                             <CircularProgress size="30px"/>
-                        : taskStatus.task_status === 'SUCCESS' ?
+                        : taskStatus === 'SUCCESS' ?
                             <CheckCircle fontSize="large" color="success"/>
                         : <Error fontSize="large" color="error"/>}
                     </Tooltip>
@@ -244,9 +227,9 @@ export default function Events(props: any){
                                 sortingMode='server'
                                 onSortModelChange={setSortModel}
                                 sortModel={sortModel}
-                                localeText={{ noRowsLabel: taskStatus.task_status === 'PENDING'
+                                localeText={{ noRowsLabel: taskStatus === 'PENDING'
                                     ? 'EVTX analysis in progress…'
-                                    : taskStatus.task_status === 'NOT FOUND'
+                                    : taskStatus === 'NOT FOUND'
                                     ? 'No EVTX data — launch the analysis first'
                                     : 'No event' }}
                                 initialState={{ pagination: { paginationModel: { pageSize: 100 } } }}
