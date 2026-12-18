@@ -1,18 +1,96 @@
 # backend/source/dissect_engine.py
+import logging
+import os
+import subprocess
+import threading
+from collections import OrderedDict
+
+import magic
+import uuid
+
 from dissect.target import Target
-from dissect.target.tools.utils.cli import execute_function_on_target,find_functions, keychain
+from dissect.target.tools.utils.cli import execute_function_on_target, find_functions, keychain
 from dissect.target.helpers.keychain import KeyType
 from dissect.target.plugins.os.windows.registry import RegistryPlugin
 from dissect.cstruct import hexdump
 
-import logging
-import uuid
-
-import os
-import magic
-import subprocess
-
 logger = logging.getLogger(__name__)
+
+
+# PERF: Target.open() on a large image is expensive (header parsing, volume
+# discovery); every filesystem/registry request used to re-open the image.
+# A small per-process LRU keeps the opened Target alive across requests.
+# Keyed by (path, key_type, key_value) so two sources sharing a path with
+# different encryption keys never collide. get_target() invalidates an entry
+# automatically when the file's mtime/size changed (evidence replaced) and
+# invalidate_target_cache() drops entries explicitly on source deletion.
+_TARGET_CACHE_MAX = 8
+_target_cache: "OrderedDict[tuple, tuple]" = OrderedDict()
+_target_cache_lock = threading.Lock()
+
+
+def _file_signature(path):
+    try:
+        st = os.stat(path)
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def get_target(path, key_type=None, key_value=None):
+    """Return a cached Target for `path`, opening it on first use.
+
+    The cache entry is revalidated against the file signature; a changed
+    image (new mtime/size) forces a fresh open.
+    """
+    cache_key = (path, key_type, key_value)
+    signature = _file_signature(path)
+    with _target_cache_lock:
+        entry = _target_cache.get(cache_key)
+        if entry is not None:
+            entry_signature, target = entry
+            if signature is not None and entry_signature == signature:
+                _target_cache.move_to_end(cache_key)
+                return target
+            # Stale entry (file changed or disappeared) -> drop it.
+            _target_cache.pop(cache_key, None)
+            try:
+                target.close()
+            except Exception:
+                pass
+
+    if key_type == 'PASSPHRASE':
+        keychain.register_key(key_type=KeyType.PASSPHRASE, value=key_value)
+    if key_type == 'RECOVERY_KEY':
+        keychain.register_key(key_type=KeyType.RECOVERY_KEY, value=key_value)
+    target = Target.open(path)
+
+    with _target_cache_lock:
+        _target_cache[cache_key] = (signature, target)
+        _target_cache.move_to_end(cache_key)
+        while len(_target_cache) > _TARGET_CACHE_MAX:
+            _, (_, evicted) = _target_cache.popitem(last=False)
+            try:
+                evicted.close()
+            except Exception:
+                pass
+    return target
+
+
+def invalidate_target_cache(path=None):
+    """Drop cached Target(s) for a path (or all when path is None)."""
+    with _target_cache_lock:
+        if path is None:
+            keys = list(_target_cache.keys())
+        else:
+            keys = [k for k in _target_cache if k[0] == path]
+        for k in keys:
+            _, target = _target_cache.pop(k)
+            try:
+                target.close()
+            except Exception:
+                pass
+
 
 class DissectEngine:
     """
@@ -31,22 +109,19 @@ class DissectEngine:
         """
         if source is not None:
             self.path = source.source_path
-            if source.source_key['key_type'] == 'PASSPHRASE':
-                keychain.register_key(key_type=KeyType.PASSPHRASE,value=source.source_key['value'])
-            if source.source_key['key_type'] == 'RECOVERY_KEY':
-                keychain.register_key(key_type=KeyType.RECOVERY_KEY,value=source.source_key['value'])
-            self.target = Target.open(self.path)
+            key = source.source_key or {}
+            self.target = get_target(
+                self.path,
+                key_type=key.get('key_type'),
+                key_value=key.get('value'),
+            )
             # Sprint 3: integrity is now verified PERIODICALLY by the
             # Celery Beat dispatcher (task.integrity_tasks) at an interval
             # configured by the administrator — not on every engine open
             # (hashing a large image on every access was too costly).
         elif path is not None:
             self.path = path
-            if key_type == 'PASSPHRASE':
-                keychain.register_key(key_type=KeyType.PASSPHRASE,value=key_value)
-            if key_type == 'RECOVERY_KEY':
-                keychain.register_key(key_type=KeyType.RECOVERY_KEY,value=key_value)
-            self.target = Target.open(self.path)
+            self.target = get_target(path, key_type=key_type, key_value=key_value)
 
     def get_plugins(self)-> list:
         """
@@ -80,7 +155,6 @@ class DissectEngine:
         elif output_type == "record":
             return self.records_to_json(records=value,case=plugin['case'],source=plugin['source'],plugin=plugin['name'])
 
-
     def plugin(self,plugin:dict):
         """
         Executes a specified plugin on the target disk image with given parameters and return a record.
@@ -93,7 +167,6 @@ class DissectEngine:
         functions = find_functions(target=self.target,patterns=plugin['name'])
         for function in functions[0]:
             return  execute_function_on_target(self.target,func=function,args=plugin['params'])
-
 
     def run_plugin_generator(self,plugin:dict)-> iter:
         """
@@ -155,7 +228,7 @@ class DissectEngine:
         record_js['id']=str(uuid.uuid4())
         return record_js
 
-    def get_directory_content(self,path:str,case:str=None,source:str=None)->list:
+    def get_directory_content(self,path:str,case:str=None,source:str=None,with_hashes:bool=True)->list:
         """
         Retrieves the content of a specified directory on a given volume.
         Args:
@@ -163,6 +236,14 @@ class DissectEngine:
             volume (str): The number of the volume.
         Returns:
             list: A list of dictionaries containing metadata about files and directories in the specified path.
+
+        PERF FIX (FS timeline): hashing a file means READING IT ENTIRELY —
+        sha256 + md5 + sha1 = three full reads of every file, plus libmagic
+        sniffing (yet another open+read). That dominated the wall-clock time
+        of the filesystem timeline, which only uses atime/btime/ctime/mtime.
+        Hashing is now OPT-IN: with_hashes=True keeps the File System
+        explorer behaviour (subtype + hashes in the grid), and the FS
+        timeline passes with_hashes=False — metadata only.
         """
         fs = self.target.fs
         fs_drc =[]
@@ -173,7 +254,6 @@ class DissectEngine:
         for c in contents:
             try:
                 state = c.lstat()
-                #attr = c.lattr()
             except Exception as lstat_e:
                 try:
                     state = c.stat()
@@ -201,15 +281,23 @@ class DissectEngine:
                                 'plugin':'fs'
                                 })
             elif fs.is_file(c.path):
-                try:
-                    file_magic = magic.from_buffer(fs.get(c.path).open().read(2048))
-                    sha256 = fs.sha256(c.path)
-                    md5 = fs.md5(c.path)
-                    sha1 = fs.sha1(c.path)
-                except Exception as e:
-                    # Forensic relevance: missing hashes on a file should be
-                    # visible in logs (analyst may need to know hashing failed)
-                    logger.warning("FS scan: hashing/magic failed for %s: %s", c.path, e)
+                if with_hashes:
+                    try:
+                        file_magic = magic.from_buffer(fs.get(c.path).open().read(2048))
+                        sha256 = fs.sha256(c.path)
+                        md5 = fs.md5(c.path)
+                        sha1 = fs.sha1(c.path)
+                    except Exception as e:
+                        # Forensic relevance: missing hashes on a file should be
+                        # visible in logs (analyst may need to know hashing failed)
+                        logger.warning("FS scan: hashing/magic failed for %s: %s", c.path, e)
+                        file_magic =''
+                        sha256=''
+                        md5=''
+                        sha1=''
+                else:
+                    # Metadata-only mode: no open(), no read, no hashing.
+                    # Type stays derivable from size/name in the grid.
                     file_magic =''
                     sha256=''
                     md5=''
@@ -238,7 +326,7 @@ class DissectEngine:
                     sha256 = c.sha256()
                     md5 = c.md5()
                     sha1 = c.sha1()
-                except:
+                except Exception:
                     sha256 = ''
                     md5 = ''
                     sha1 = ''
@@ -288,7 +376,6 @@ class DissectEngine:
             result.append(entry)
         return result
 
-
     def get_file(self,file_path:str)->str:
         """
         Retrieves the content of a specified file on a given volume.
@@ -305,7 +392,6 @@ class DissectEngine:
         except Exception as e:
             return e
 
-
     def get_file_no_open(self,file_path:str):
         """
         Retrieves the content of a specified file on a given volume without opening it.
@@ -321,8 +407,6 @@ class DissectEngine:
             return fs.get(file_path)
         except Exception as e:
             return e
-
-
 
     def get_volumes(self)->list:
         """
@@ -353,44 +437,54 @@ class DissectEngine:
         - the temp dir is removed afterwards (best effort)
         """
         import json as _json
+        import shlex
         import shutil
         import tempfile
 
         evt_path = "C:/Windows/System32/winevt/Logs/"
-        tmp_dir = os.path.join(tempfile.gettempdir(), f"hayabusa_{self.target.name}")
-        os.makedirs(tmp_dir, exist_ok=True)
-
-        evtx_folder = self.get_directory_content(evt_path)
-        extracted = 0
-        for evtx in evtx_folder:
+        # FIX: a shared /tmp/hayabusa_<name> dir collides between workers
+        # processing the same image and leaks between runs; use a private
+        # mkdtemp dir and always remove it in a finally block.
+        tmp_dir = tempfile.mkdtemp(prefix="hayabusa_")
+        try:
             try:
-                evtx_file = self.get_file_no_open(os.path.join(evt_path, evtx['name']))
-                out_path = os.path.join(tmp_dir, evtx['name'])
-                with open(out_path, 'wb') as f:
-                    open_file = evtx_file.open()
-                    f.write(open_file.readall())
-                extracted += 1
+                evtx_folder = self.get_directory_content(evt_path)
             except Exception:
-                continue
+                return []
+            extracted = 0
+            for evtx in evtx_folder:
+                try:
+                    evtx_file = self.get_file_no_open(os.path.join(evt_path, evtx['name']))
+                    out_path = os.path.join(tmp_dir, evtx['name'])
+                    with open(out_path, 'wb') as f:
+                        open_file = evtx_file.open()
+                        f.write(open_file.readall())
+                    extracted += 1
+                except Exception:
+                    continue
 
-        if extracted == 0:
+            if extracted == 0:
+                return []
+
+            out_json = os.path.join(tmp_dir, "hayabusa.json")
+            # FIX: shell=True with interpolated paths (image name can contain
+            # spaces/quotes/shell metacharacters) -> argv list, no shell.
+            cmd = [
+                "/backend/external/hayabusa/hayabusa", "json-timeline",
+                "--no-wizard", "-d", tmp_dir, "-A", "-D", "-n", "-u",
+                "-C", "-L", "-o", out_json,
+            ]
+            subprocess.check_output(cmd, shell=False)
+
+            result_json = []
+            with open(out_json, 'r') as f:
+                for line in f:
+                    line = line.strip()
+                    if line:
+                        result_json.append(_json.loads(line))
+            return result_json
+        finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
-            return []
-
-        out_json = os.path.join(tmp_dir, f"{self.target.name}.json")
-        cmd = (f"/backend/external/hayabusa/hayabusa json-timeline --no-wizard "
-               f"-d {tmp_dir} -A -D -n -u -C -L -o {out_json}")
-        subprocess.check_output(cmd, shell=True)
-
-        result_json = []
-        with open(out_json, 'r') as f:
-            for line in f:
-                line = line.strip()
-                if line:
-                    result_json.append(_json.loads(line))
-
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-        return result_json
 
     def get_registry_subkeys(self,path:str)->list:
         """

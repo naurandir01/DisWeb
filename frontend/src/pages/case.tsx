@@ -3,10 +3,11 @@
 import * as React from 'react';
 import { Alert, Box, Card, CardHeader, Chip, Grid, Stack, Typography } from '@mui/material';
 import { DataGrid, GridActionsCellItem, GridColDef, GridRowId } from '@mui/x-data-grid';
-import { Delete, Settings } from '@mui/icons-material';
+import { Delete, Settings, IosShare } from '@mui/icons-material';
 import { useSessionStorageState, useNotifications, useDialogs, PageContainer } from '@toolpad/core';
 import CustomToolBar from '../components/case/customtoolbarcase'
 import MeiliSettingsDialog from '../components/case/meilisettings';
+import StixExportDialog from '../components/case/stixexport';
 import { FaLinux, FaWindows } from 'react-icons/fa';
 import { caseAPI } from '../components/api/api';
 import useIsAdmin from '../components/api/useIsAdmin';
@@ -15,6 +16,7 @@ export default function CasPage() {
   const [isLoading, setIsLoading] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
   const [meiliDialogId, setMeiliDialogId] = React.useState<GridRowId | null>(null)
+  const [stixExportId, setStixExportId] = React.useState<GridRowId | null>(null)
   const [listCas, setListCas] = useSessionStorageState('listeCas', '[]')
   const [currentCas, setCurrentCas] = useSessionStorageState('cas', '')
   const [listSources, setListSources] = useSessionStorageState('listsources', '')
@@ -62,6 +64,11 @@ export default function CasPage() {
       valueGetter: (_v, row: any) => row.case_description ?? '-' },
     {
       field: 'actions', type: 'actions', getActions: (params: any) => [
+        // STIX export is read-only (ANALYST+ on the backend) — offered to all,
+        // audited server-side; destructive actions stay admin-only
+        <GridActionsCellItem
+          icon={<IosShare/>} label='Export STIX'
+          onClick={() => setStixExportId(params.id)} key={'stix-export-cas'}/>,
         // RBAC: backend refuses POST/DELETE on cases for non-admins —
         // hide the destructive action instead of letting it fail silently
         ...(isAdmin ? [
@@ -112,7 +119,11 @@ export default function CasPage() {
         if (e?.response?.status === 403) {
           notifications.show('Only administrators can delete cases', {autoHideDuration: 4000, severity: 'warning'})
         } else if (e?.response?.status === 409) {
-          notifications.show('Cannot delete: the case still has linked evidence', {autoHideDuration: 4000, severity: 'error'})
+          // Backend now lists exactly what still protects the case
+          notifications.show(
+            e?.response?.data?.detail
+              ?? 'Cannot delete: the case still has linked evidence',
+            {autoHideDuration: 6000, severity: 'error'})
         } else {
           notifications.show('Failed to delete the case', {autoHideDuration: 3000, severity: 'error'})
         }
@@ -189,6 +200,12 @@ export default function CasPage() {
             payload={{id: meiliDialogId}}
             open={meiliDialogId !== null}
             onClose={() => setMeiliDialogId(null)}
+          />
+          <StixExportDialog
+            caseId={String(stixExportId ?? '')}
+            caseName={cases.find(c => c.id_case === stixExportId)?.case_name ?? ''}
+            open={stixExportId !== null}
+            onClose={() => setStixExportId(null)}
           />
         </PageContainer>
       </div>

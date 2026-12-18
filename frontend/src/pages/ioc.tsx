@@ -2,11 +2,14 @@
 'use client'
 import * as React from 'react';
 import { useSessionStorageState, useNotifications, useDialogs, PageContainer } from '@toolpad/core';
-import { Alert, Box, Chip, Stack, Typography } from '@mui/material';
+import { Alert, Box, Button, Chip, Stack, Typography } from '@mui/material';
 import { DataGrid, GridActionsCellItem, GridColDef, GridRowId } from '@mui/x-data-grid';
-import { Delete, ManageSearch } from '@mui/icons-material';
+import { Delete, ManageSearch, FileUpload } from '@mui/icons-material';
 import API from '../components/api/axios'
+import { caseAPI } from '../components/api/api';
 import useIsAdmin from '../components/api/useIsAdmin';
+import StixImportDialog from '../components/ioc/stiximport';
+import type { ReportEntry, SourceEntry } from '../components/api/stixtypes';
 
 export default function IOC() {
   const [currentCas, setCurrentCas] = useSessionStorageState('cas', '')
@@ -17,6 +20,9 @@ export default function IOC() {
   const notification = useNotifications()
   const dialogs = useDialogs()
   const [isAdmin] = useIsAdmin()
+  const [sources, setSources] = React.useState<SourceEntry[]>([])
+  const [importOpen, setImportOpen] = React.useState(false)
+  const [lastReport, setLastReport] = React.useState<ReportEntry | null>(null)
 
   const caseId = React.useMemo(() => {
     try { return JSON.parse(currentCas || '{}').id_case ?? '' } catch { return '' }
@@ -37,6 +43,20 @@ export default function IOC() {
   }, [caseId])
 
   React.useEffect(() => {
+    loadIOCs()
+  }, [loadIOCs])
+
+  // Sources of the selected case — needed as attach targets for STIX imports
+  // (imported IoCs must land on a real evidence source, chain of custody).
+  React.useEffect(() => {
+    if (!caseId) { setSources([]); return }
+    caseAPI.getCaseSources(caseId)
+      .then(res => setSources(res.data ?? []))
+      .catch(() => setSources([]))
+  }, [caseId])
+
+  const onStixImported = React.useCallback((report: ReportEntry) => {
+    setLastReport(report)
     loadIOCs()
   }, [loadIOCs])
 
@@ -137,7 +157,22 @@ export default function IOC() {
         <Stack direction="row" spacing={1.5} alignItems="center" sx={{ mb: 1 }}>
           <Typography variant="h6">IOCs</Typography>
           <Chip size="small" variant="outlined" color="primary" label={`${iocs.length} indicators`} />
+          <Box sx={{ flex: 1 }} />
+          <Button variant="outlined" size="small" startIcon={<FileUpload />}
+                  disabled={sources.length === 0}
+                  onClick={() => setImportOpen(true)}>
+            Import STIX
+          </Button>
         </Stack>
+        {lastReport && (
+          <Alert severity="success" sx={{ mb: 1 }} onClose={() => setLastReport(null)}>
+            STIX import done —{' '}
+            {Object.entries(lastReport)
+              .filter(([k, v]) => typeof v === 'number')
+              .map(([k, v]) => `${k}: ${v}`)
+              .join(' · ')}
+          </Alert>
+        )}
         {error && <Alert severity="error" sx={{ mb: 1 }} onClose={() => setError(null)}>{error}</Alert>}
         {!isAdmin && (
           <Alert severity="info" sx={{ mb: 1 }}>
@@ -156,6 +191,14 @@ export default function IOC() {
             initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
           />
         </div>
+        <StixImportDialog
+          caseId={caseId}
+          caseName={String((() => { try { return JSON.parse(currentCas || '{}').case_name ?? '' } catch { return '' } })())}
+          sources={sources}
+          open={importOpen}
+          onClose={() => setImportOpen(false)}
+          onImported={onStixImported}
+        />
       </PageContainer>
     </div>
   )

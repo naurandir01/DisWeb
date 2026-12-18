@@ -21,17 +21,27 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_CHUNK_SIZE = 1000
 
-# Attributes the frontend and backend filter on (source separation,
-# plugin name, yara rule, fs parent). KEEP IN SYNC with the filter
-# expressions used in source/views.py and task/tasks.py.
-FILTERABLE_ATTRIBUTES = [
-    "source",
-    "plugin",
-    "case",
-    "parent",
-    "rule",
-    "id",
-]
+# Attributes used in `filter` expressions. "*" declares EVERY field
+# filterable (plus facetSearch on all attribute patterns) — required by the
+# dynamic plugin schemas (timeline's `ts`, arbitrary plugin fields…) and
+# identical to what case creation sets in case/views.py.
+#
+# FIX (settings conflict): this list used to be CLOSED (source, plugin,
+# case, parent, rule, id) while case creation set ["*"]. Every indexing
+# task overwrote the case-creation settings, and fields like `ts` became
+# unfilterable -> timeline grid queries failed with invalid_document_filter.
+# Single source of truth now: "*" here too, matching case/views.py.
+FILTERABLE_ATTRIBUTES = ["*"]
+
+# Facet search on every attribute pattern, mirroring the settings the
+# case-creation view applies (CaseIndexSettingsView displays them).
+FILTERABLE_ATTRIBUTE_PATTERNS = {
+    "attributePatterns": ["*"],
+    "features": {
+        "facetSearch": True,
+        "filter": {"equality": True, "comparison": True},
+    },
+}
 
 # Sortable attributes: "*" makes every document field sortable, which is
 # what the dynamic DataGrids need (plugin result schemas vary widely and
@@ -46,29 +56,58 @@ _configured_indexes = set()
 _config_lock = threading.Lock()
 
 
-def ensure_index_settings(index):
+# Canonical index settings — SINGLE SOURCE OF TRUTH, used by:
+#   - case creation (case/views.py CasesViews.post)
+#   - the indexing worker (ensure_index_settings)
+#   - the reconfigure_meili management command (deployment repair)
+#   - the query-time self-healing wrapper (back.meilisearch_engine)
+#
+# Meilisearch doc: "By default, filterableAttributes is empty. Filters do
+# not work without first explicitly adding attributes." We declare "*"
+# (every field filterable, dynamic plugin schemas included) plus the
+# attributePatterns object enabling facetSearch/comparison filters —
+# the same shape on every path so no writer can clobber another.
+CANONICAL_INDEX_SETTINGS = {
+    "filterableAttributes": [
+        "*",
+        {
+            "attributePatterns": ["*"],
+            "features": {
+                "facetSearch": True,
+                "filter": {"equality": True, "comparison": True},
+            },
+        },
+    ],
+    # "*" makes every field sortable: dynamic DataGrids need it (plugin
+    # result schemas vary and users sort any column)
+    "sortableAttributes": ["*"],
+}
+
+
+def ensure_index_settings(index, force: bool = False):
     """Declare filterable/sortable attributes on an index (idempotent).
 
     Meilisearch requires attributes to be listed as filterable/sortable
     BEFORE they can be used in `filter`/`sort` query parameters. Without
-    this, get_documents(filter='source = ... AND plugin = ...') fails with
-    `invalid_document_filter` (HTTP 400) as soon as a plugin result is
-    queried.
+    this, get_documents(filter='source = ... AND ts CONTAINS ...') fails
+    with `invalid_document_filter` (HTTP 400).
 
     Safe to call repeatedly: settings are only sent once per index per
-    process (guarded by an in-memory set).
+    process (guarded by an in-memory set), UNLESS force=True — used by the
+    reconfigure_meili command and the query-time self-healing wrapper to
+    repair indexes created/configured before this convention existed.
     """
     uid = index.uid
     with _config_lock:
-        if uid in _configured_indexes:
+        if uid in _configured_indexes and not force:
             return
         try:
-            index.update_filterable_attributes(FILTERABLE_ATTRIBUTES)
-            index.update_sortable_attributes(SORTABLE_ATTRIBUTES)
+            # Single atomic update_settings call (one Meili task) applying
+            # the canonical settings shared with case creation.
+            index.update_settings(CANONICAL_INDEX_SETTINGS)
             _configured_indexes.add(uid)
-            logger.info("Meilisearch: configured index '%s' "
-                        "(filterable=%s, sortable=%s)",
-                        uid, FILTERABLE_ATTRIBUTES, SORTABLE_ATTRIBUTES)
+            logger.info("Meilisearch: configured index '%s' (canonical "
+                        "settings, force=%s)", uid, force)
         except Exception:
             # Configuration failure is logged but non-fatal: existing indexes
             # with settings already applied will keep working; a brand-new

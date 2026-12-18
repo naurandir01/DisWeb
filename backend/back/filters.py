@@ -44,6 +44,23 @@ def sanitize_field(field, allowed_fields):
     return allowed_fields[field]
 
 
+def escape_filter_value(value: str) -> str:
+    """Escape a literal for inclusion in a Meilisearch filter expression.
+
+    Meilisearch filter values are quoted strings; a value containing a quote
+    or backslash would break out of the quoting. Backslash and both quote
+    characters are escaped with a backslash.
+    """
+    if value is None:
+        return ""
+    return (
+        str(value)
+        .replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("'", "\\'")
+    )
+
+
 def build_filter_kwargs(field, operator, value, allowed_fields):
     """Return (kwargs, negated) for use with queryset.filter()/exclude().
 

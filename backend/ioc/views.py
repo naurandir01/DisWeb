@@ -22,7 +22,7 @@ class IocsView(BaseApiView):
             ioc_case = Case.objects.get(id_case=request.POST["ioc_case"])
             ioc_src = Source.objects.get(id_source=request.POST["ioc_src"])
             ioc_value = request.POST["ioc_value"]
-        except (KeyError, IOCType.DoesNotExist, Case.DoesNotExist, Source.DoesNotExist):
+        except (KeyError, IOCType.DoesNotExist, Case.DoesNotExist, Source.DoesNotExist, ValueError):
             return self.bad_request("Invalid IOC payload")
 
         ioc = IOC(
@@ -61,6 +61,8 @@ class IocView(BaseApiView):
         return Response(list(IOC.objects.filter(id_ioc=id_ioc).values()))
 
     def delete(self, request, id_ioc):
+        if not IOC.objects.filter(id_ioc=id_ioc).exists():
+            return self.not_found("IOC not found")
         IOC.objects.filter(id_ioc=id_ioc).delete()
         return Response({"detail": "IOC deleted"})
 

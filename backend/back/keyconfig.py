@@ -17,7 +17,7 @@ class Database:
 
 
 class CaseDirectory:
-    PATH = os.getenv("CASE_DIR", "/mnt/disk")
+    PATH = os.getenv("CASE_DIR", "/mnt/cases")
 
 
 class CeleryWorker:

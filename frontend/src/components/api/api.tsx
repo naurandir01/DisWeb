@@ -21,6 +21,28 @@ api.interceptors.request.use((config) => {
     return config;
 });
 
+// --- GLOBAL API ERROR NOTIFICATION BUS ---
+// The axios interceptors live outside React (api.tsx is a module), so
+// components subscribe here to display a toast for unexpected failures.
+// Only server-side (5xx) and network failures are published: 401 is handled
+// by the refresh flow, and 400/403/404/409 are expected, page-handled
+// outcomes that already show their own contextual message (publishing them
+// here too would double-notify).
+
+type ApiErrorListener = (message: string) => void;
+const errorListeners = new Set<ApiErrorListener>();
+
+export function subscribeApiErrors(listener: ApiErrorListener): () => void {
+    errorListeners.add(listener);
+    return () => { errorListeners.delete(listener) };
+}
+
+function publishApiError(message: string) {
+    errorListeners.forEach(l => {
+        try { l(message) } catch { /* one broken listener must not break the rest */ }
+    });
+}
+
 // On 401: refresh the expired access token once, then replay the request
 api.interceptors.response.use(undefined, async (error) => {
     const original = error.config;
@@ -34,6 +56,12 @@ api.interceptors.response.use(undefined, async (error) => {
             Cookies.set('refresh_token', res.data.refresh);
             return api(original);
         }
+    }
+    const status = error.response?.status;
+    if (status === undefined) {
+        publishApiError('Network error: the server could not be reached.');
+    } else if (status >= 500) {
+        publishApiError(`Server error (${status}) on ${original?.url}.`);
     }
     return Promise.reject(error);
 });
@@ -98,6 +126,22 @@ export const yaraAPI = {
     // Full YARA endpoint: launches the scan (or fetches results at size 0
     // once the task succeeded) — GET /sources/{id}/yara/{rule}/{size}
     runYaraScanOnSource : (id_source:any,id_yararule:any,size:any) => api.get(`/sources/${id_source}/yara/${id_yararule}/size/${size}`),
+}
+
+export const stixAPI = {
+    // Export a case as a downloadable STIX 2.1 bundle (attachment)
+    exportCaseBundle : (id_case:any) =>
+        api.get(`/cases/${id_case}/stix/`, {responseType: 'blob'}),
+    // List past exports (traceability of what left the platform)
+    listExports : () => api.get('/stix/exports/'),
+    // Admin-only purge of one export snapshot (audited server-side)
+    deleteExport : (id_export:any) => api.delete(`/stix/exports/${id_export}/`),
+    // Dry-run: preview importable/skipped object counts without writing
+    validateBundle : (id_case:any, id_source:any, bundle:any) =>
+        api.post('/stix/validate/', {id_case, id_source, bundle}),
+    // Import: strict all-or-nothing, returns the created/duplicates/skipped report
+    importBundle : (id_case:any, id_source:any, bundle:any) =>
+        api.post('/stix/import/', {id_case, id_source, bundle}),
 }
 
 export const usersAPI = {

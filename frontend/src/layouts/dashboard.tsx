@@ -7,7 +7,7 @@ import { Avatar, Badge, Box, Chip, Divider, IconButton, ListItemIcon, ListItemTe
 import { useDialogs, useSessionStorageState, useNotifications } from '@toolpad/core';
 import { BugReport, Logout, Person } from '@mui/icons-material';
 import { IocDialog } from '../components/ioc/addioc';
-import API from '../components/api/axios'
+import API, { subscribeApiErrors } from '../components/api/axios'
 import Cookies from 'js-cookie';
 import { useRealtime, RealtimeMessage } from '../components/parametre/userealtime';
 
@@ -94,6 +94,15 @@ export default function Layout() {
           }
       }
   }, [notifications]);
+
+  // GLOBAL API ERROR TOAST: server-side (5xx) and network failures from any
+  // request in the app surface as a snackbar here (expected 4xx outcomes are
+  // handled contextually by the calling page).
+  React.useEffect(() => {
+    return subscribeApiErrors((message: string) => {
+      notifications.show(message, { severity: 'error', autoHideDuration: 5000, key: 'api-error' })
+    })
+  }, [notifications])
 
   useRealtime(onRealtimeMessage);
 

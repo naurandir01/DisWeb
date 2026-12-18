@@ -6,6 +6,14 @@ all : build down up
 build:
 	docker compose -f docker-compose.yml build
 
+.PHONY: build-back
+build-back:
+	docker compose build disweb-backend
+
+.PHONY: build-front
+build-front:
+	docker compose build disweb-frontend
+
 .PHONY: up
 up:
 	docker compose -f docker-compose.yml up -d
@@ -14,12 +22,20 @@ up:
 down:
 	docker compose -f docker-compose.yml down
 
+.PHONY: test
+test:
+	docker run --rm --entrypoint python -v "$$(pwd)/backend":/backend -w /backend \
+		-e DJANGO_SECRET_KEY=DEV_SECRET -e DJANGO_SETTINGS_MODULE=back.settings \
+		disweb_backend:v1.3.0 -m django test tests --verbosity 1
+
 .PHONY: help
 help:
 	@echo "Available commands:"
 	@echo "  all         - Build and start the project"
 	@echo "  build       - Build the project"
+	@echo "  build-back  - Build the backend"
+	@echo "  build-front  - Build the frontend"
 	@echo "  up          - Start the project"
 	@echo "  down        - Stop the project"
+	@echo "  test        - Run the backend test suite (docker, SQLite)"
 	@echo "  help        - Show this help message"
-
