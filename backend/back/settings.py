@@ -35,6 +35,20 @@ ALLOWED_HOSTS = _os.environ.get(
     "DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1"
 ).split(",")
 
+# SECURITY (sprint 3): HTTPS-only protections, enabled when DEBUG is off.
+# The backend sits behind nginx (TLS terminates there), hence the proxy
+# header so Django knows the original request was HTTPS.
+if not DEBUG:
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SECURE_SSL_REDIRECT = _os.environ.get("DJANGO_SECURE_SSL_REDIRECT", "False").lower() == "true"
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_HSTS_SECONDS = int(_os.environ.get("DJANGO_SECURE_HSTS_SECONDS", "3600"))
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_HSTS_PRELOAD = False
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+    SECURE_REFERRER_POLICY = "same-origin"
+
 
 # Application definition
 
@@ -47,6 +61,7 @@ INSTALLED_APPS = [
     "yaras.apps.YarasConfig",
     "source.apps.SourceConfig",
     "user.apps.UserConfig",
+    "stix.apps.StixConfig",
     "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",
@@ -248,6 +263,7 @@ LOGGING = {
         "case": {"level": "INFO"},
         "ioc": {"level": "INFO"},
         "yaras": {"level": "INFO"},
+        "stix": {"level": "INFO"},
         # Reduce noise from third-party libs at INFO level
         "meilisearch": {"level": "WARNING"},
         "celery": {"level": "INFO"},

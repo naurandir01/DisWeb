@@ -22,9 +22,3 @@ class UserConfig(AppConfig):
                 )
 
         post_save.connect(ensure_superuser_profile, sender=User, weak=False)
-from django.apps import AppConfig
-
-
-class UserConfig(AppConfig):
-    default_auto_field = 'django.db.models.BigAutoField'
-    name = 'user'

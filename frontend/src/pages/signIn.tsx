@@ -22,8 +22,12 @@ const GetSession = async (formData: FormData): Promise<Session> => {
   }
 
   const expires = new Date(new Date().getTime() + 24 * 60 * 60 * 1000); // 24h (REFRESH_TOKEN_LIFETIME)
-  Cookies.set('access_token', response.data.access, { expires, sameSite: 'strict' });
-  Cookies.set('refresh_token', response.data.refresh, { expires, sameSite: 'strict' });
+  // SECURITY: mark the token cookies Secure when the page is served over
+  // HTTPS; on plain-HTTP dev deployments the flag would make them invisible
+  // to the app, so it follows the current protocol.
+  const secure = window.location.protocol === 'https:';
+  Cookies.set('access_token', response.data.access, { expires, sameSite: 'strict', secure });
+  Cookies.set('refresh_token', response.data.refresh, { expires, sameSite: 'strict', secure });
 
   return {
     user: {

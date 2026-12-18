@@ -74,6 +74,10 @@ export default function ChronologieDataGrid(props: any){
     // drill-down timestamp. The prop comes from chronologieGraph via the page.
     const drillDownTs: string = props.currentTimeStampGlobal ?? ''
 
+    // FEATURE (source filter): same source as the chart above — applied
+    // server-side in the Meilisearch filter expression.
+    const selectedSource: string = props.selectedSource ?? ''
+
     const columns: GridColDef[] = [
         {
             field: 'source', headerName: 'Source', flex: 1, minWidth: 160,
@@ -111,6 +115,7 @@ export default function ChronologieDataGrid(props: any){
                     const res = await API.get('/cases/' + caseId + '/timelinemeilisearch/', {
                         params: {
                             filter: (filterModel.items.length === 0 ? defaultfilter : defaultfilter + ' AND ' + ConvertOperator(filterModel))
+                                + (selectedSource ? " AND source = '" + selectedSource + "'" : '')
                                 + (drillDownTs ? " AND ts CONTAINS '" + drillDownTs + "'" : ''),
                             q: filterModel.quickFilterValues?.[0] ?? '',
                             offset: paginationModel.page * paginationModel.pageSize,
@@ -130,7 +135,7 @@ export default function ChronologieDataGrid(props: any){
             })()
         }, 300)
         return () => { clearTimeout(timer); active = false }
-    }, [paginationModel, filterModel, sortModel, drillDownTs, caseId])
+    }, [paginationModel, filterModel, sortModel, drillDownTs, selectedSource, caseId])
 
     const notToDisplay = ['id', 'source', 'case', 'generated', 'classification']
 
@@ -153,6 +158,9 @@ export default function ChronologieDataGrid(props: any){
                                       deleteIcon={<FilterAltOff/>}/>
                                 <Button size="small" onClick={removeDrillDown}>Clear</Button>
                             </>
+                        )}
+                        {selectedSource && (
+                            <Chip size="small" variant="outlined" label={`Source: ${sourceNameById[selectedSource] ?? 'selected'}`}/>
                         )}
                         {rowsCount >= 0 && (
                             <Typography variant="caption" color="text.secondary">

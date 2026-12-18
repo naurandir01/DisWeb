@@ -34,12 +34,18 @@ class CustomTask(CeleryTask):
         task_case = Case.objects.get(id_case=params['task_case'])
         # Check if a task with the same parameters already exists
         try:
-            Task.objects.get(
+            existing = Task.objects.get(
                 task_src=task_src,
                 task_case=task_case,
                 task_type=params['task_type'],
             )
-            raise Ignore(f"Task with ID {task_id} already exists.")
+            # FIX (self-owned row): the launching view now CREATES the Task
+            # row with the same id it passes as Celery task_id. A row with
+            # OUR task_id is our own registration — proceed, don't Ignore.
+            # Only a row created by ANOTHER task (different id) is a real
+            # duplicate launch -> Ignore to avoid re-indexing twice.
+            if str(existing.id_task) != str(task_id):
+                raise Ignore(f"Task with ID {task_id} already exists.")
         except Task.DoesNotExist:
             Task(
                 id_task=task_id,
@@ -48,7 +54,7 @@ class CustomTask(CeleryTask):
                 task_type=params['task_type'],
                 task_status="PENDING",  # Set the initial status to PENDING
             ).save()
-            return super().before_start(task_id, args, kwargs)
+        return super().before_start(task_id, args, kwargs)
 
     def on_success(self, retval, task_id, args, kwargs):
         try:
@@ -138,33 +144,33 @@ def source_photorec(self, params):
 
 
 def create_timeline_values(type, values):
-    values = []
+    events = []
     match type:
         case 'usb':
             for usb in values:
-                values.append({'timeline_ts': usb['firstinsert'], 'timeline_value': f"Serie: {usb['serial']}; Produit: {usb['product']}", 'timeline_type': 'usb_firstinsert', 'id': str(uuid.uuid4())})
-                values.append({'timeline_ts': usb['lastinsert'], 'timeline_value': f"Serie: {usb['serial']}; Produit: {usb['product']}", 'timeline_type': 'usb_lastinsert', 'id': str(uuid.uuid4())})
+                events.append({'timeline_ts': usb['firstinsert'], 'timeline_value': f"Serie: {usb['serial']}; Produit: {usb['product']}", 'timeline_type': 'usb_firstinsert', 'id': str(uuid.uuid4())})
+                events.append({'timeline_ts': usb['lastinsert'], 'timeline_value': f"Serie: {usb['serial']}; Produit: {usb['product']}", 'timeline_type': 'usb_lastinsert', 'id': str(uuid.uuid4())})
         case 'walkfs':
             for fs in values:
-                values.append({'timeline_ts': fs['atime'], 'timeline_value': fs['path'], 'timeline_type': 'atime', 'id': str(uuid.uuid4())})
-                values.append({'timeline_ts': fs['btime'], 'timeline_value': fs['path'], 'timeline_type': 'btime', 'id': str(uuid.uuid4())})
-                values.append({'timeline_ts': fs['ctime'], 'timeline_value': fs['path'], 'timeline_type': 'ctime', 'id': str(uuid.uuid4())})
-                values.append({'timeline_ts': fs['mtime'], 'timeline_value': fs['path'], 'timeline_type': 'mtime', 'id': str(uuid.uuid4())})
+                events.append({'timeline_ts': fs['atime'], 'timeline_value': fs['path'], 'timeline_type': 'atime', 'id': str(uuid.uuid4())})
+                events.append({'timeline_ts': fs['btime'], 'timeline_value': fs['path'], 'timeline_type': 'btime', 'id': str(uuid.uuid4())})
+                events.append({'timeline_ts': fs['ctime'], 'timeline_value': fs['path'], 'timeline_type': 'ctime', 'id': str(uuid.uuid4())})
+                events.append({'timeline_ts': fs['mtime'], 'timeline_value': fs['path'], 'timeline_type': 'mtime', 'id': str(uuid.uuid4())})
         case 'tasks':
             for task in values:
-                values.append({'timeline_ts': task['date'], 'timeline_value': task['taskpath'], 'timeline_type': params['task_subtype'], 'id': str(uuid.uuid4())})
+                events.append({'timeline_ts': task['date'], 'timeline_value': task['taskpath'], 'timeline_type': type, 'id': str(uuid.uuid4())})
         case 'browser.history':
             for event in values:
-                values.append({'timeline_ts': event['ts'], 'timeline_value': f"url: {event['url']} ; user:{event['username']}", 'timeline_type': params['task_subtype'], 'id': str(uuid.uuid4())})
+                events.append({'timeline_ts': event['ts'], 'timeline_value': f"url: {event['url']} ; user:{event['username']}", 'timeline_type': type, 'id': str(uuid.uuid4())})
         case 'shellbags':
             for event in values:
-                values.append({'timeline_ts': event['regfmtime'], 'timeline_value': f"url: {event['path']} ; user:{event['username']}", 'timeline_type': params['task_subtype'], 'id': str(uuid.uuid4())})
+                events.append({'timeline_ts': event['regfmtime'], 'timeline_value': f"url: {event['path']} ; user:{event['username']}", 'timeline_type': type, 'id': str(uuid.uuid4())})
         case 'sam':
             for event in values:
-                values.append({'timeline_ts': event['lastlogin'], 'timeline_value': event['username'], 'timeline_type': 'lastlogin', 'id': str(uuid.uuid4())})
-                values.append({'timeline_ts': event['lastpasswordset'], 'timeline_value': event['username'], 'timeline_type': 'lastpasswordset', 'id': str(uuid.uuid4())})
-                values.append({'timeline_ts': event['lastincorrectlogin'], 'timeline_value': event['username'], 'timeline_type': 'lastincorrectlogin', 'id': str(uuid.uuid4())})
-    return values
+                events.append({'timeline_ts': event['lastlogin'], 'timeline_value': event['username'], 'timeline_type': 'lastlogin', 'id': str(uuid.uuid4())})
+                events.append({'timeline_ts': event['lastpasswordset'], 'timeline_value': event['username'], 'timeline_type': 'lastpasswordset', 'id': str(uuid.uuid4())})
+                events.append({'timeline_ts': event['lastincorrectlogin'], 'timeline_value': event['username'], 'timeline_type': 'lastincorrectlogin', 'id': str(uuid.uuid4())})
+    return events
 
 
 @shared_task(bind=True, base=CustomTask)
@@ -216,7 +222,7 @@ def source_regf(self, params):
 
     disk = DissectEngine(task_src)
     registry_content = disk.run_plugin_generator(
-        {'name': 'regf', 'params': [''], 'case': task_case, 'source': task_src}
+        {'name': 'regf', 'params': [''], 'case': task_case.id_case, 'source': task_src.id_source}
     )
 
     index = _artefact_index(task_case)
@@ -349,39 +355,52 @@ def source_timeline_fs(self, params):
     task_case = Case.objects.get(id_case=params['task_case'])
     disk = DissectEngine(task_src)
 
-    path = params['task_path']
-    fs = disk.get_directory_content(path=path, case=task_case.id_case, source=task_src.id_source)
-
+    # PERF FIX (recursive walk): the previous implementation re-queued a
+    # Celery task per subdirectory — meaning one Redis round-trip, ONE FULL
+    # RE-OPEN OF THE DISK IMAGE (Target.open is expensive: volumes, mount,
+    # keychain) AND one Task DB row per directory. On a 10k-directory image
+    # that dominated the runtime. Now: a single worker walks the whole tree
+    # iteratively (explicit stack), reusing the one opened target, pushing
+    # documents per directory (chunked pushes keep memory bounded).
     index = _artefact_index(task_case)
-    subdirs = []
 
-    # FIX (sprint 2): all A/B/C/M entries are accumulated in one list and
-    # pushed in chunks — was one HTTP call per 4-document group before
-    documents = []
-    for entry in fs:
-        for prefix, ts_key in (('A', 'atime'), ('B', 'btime'), ('C', 'ctime'), ('M', 'mtime')):
-            documents.append({
-                'plugin': prefix,
-                'ts': entry[ts_key],
-                'source': str(task_src.id_source),
-                'case': str(task_case.id_case),
-                'path': entry['path'],
-                'id': str(uuid.uuid4()),
-            })
-        if entry['type'] == 'drc':
-            subdirs.append(entry['path'])
+    visited = set()
+    remaining = [params['task_path']]
+    while remaining:
+        path = remaining.pop()
+        # Metadata-only walk — no hashing, no libmagic sniffing.
+        fs = disk.get_directory_content(
+            path=path, case=task_case.id_case, source=task_src.id_source,
+            with_hashes=False,
+        )
 
-    add_documents_chunked(index, documents)
+        documents = []
+        for entry in fs:
+            for prefix, ts_key in (('A', 'atime'), ('B', 'btime'), ('C', 'ctime'), ('M', 'mtime')):
+                documents.append({
+                    'plugin': prefix,
+                    'ts': entry[ts_key],
+                    'source': str(task_src.id_source),
+                    'case': str(task_case.id_case),
+                    'path': entry['path'],
+                    'id': str(uuid.uuid4()),
+                })
+            # LOOP GUARD: Windows junctions/symlinks ("Application Data",
+            # "All Users", "SendTo"…) report is_dir()==True but RE-PARENT to
+            # ancestors -> descending into them loops forever, re-indexing
+            # the same entries forever with fresh UUIDs (that is what
+            # saturated Meilisearch). Links are indexed themselves (their
+            # 4 timestamps are forensically relevant) but NEVER descended.
+            if entry['type'] == 'drc' and not entry.get('islink'):
+                if entry['path'] in visited:
+                    logger.warning(
+                        "FS timeline: cycle detected at %s (already visited), skipped",
+                        entry['path'])
+                    continue
+                visited.add(entry['path'])
+                remaining.append(entry['path'])
 
-    # Recurse AFTER the bulk push: previously the recursion happened inside
-    # the loop, interleaving sibling iterations
-    for subdir in subdirs:
-        dir_params = {
-            'task_path': subdir,
-            'task_source': task_src.id_source,
-            'task_case': task_case.id_case,
-            'task_type': 'timeline_' + subdir,
-        }
-        source_timeline_fs.delay(dir_params)
+        add_documents_chunked(index, documents)
+        logger.info("FS timeline: processed %s (%d entries)", path, len(fs))
 
     return self.request.id

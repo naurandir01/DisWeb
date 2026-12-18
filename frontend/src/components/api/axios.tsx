@@ -8,4 +8,5 @@
 // so all requests share the same token injection + auto-refresh.
 import api from "./api";
 
+export { subscribeApiErrors } from "./api";
 export default api;

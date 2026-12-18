@@ -30,6 +30,10 @@ export default function ChronologieGraph(props: any){
     // Drilled-down timestamp ('' = root view, i.e. grouped by years)
     const [selectedTimeStamp, setSelectedTimeStamp] = React.useState('')
 
+    // FEATURE (source filter): optional restriction to one evidence source —
+    // passed through to /timeline/timestamp/ as ?source=<uuid>.
+    const selectedSource: string = props.selectedSource ?? ''
+
     // FIX (bugs #2/#3/#4): single data-loading path. The old code had two
     // competing effects (mount + selectedTimeStamp) firing a duplicated
     // root query, an accidental '' path hitting the root endpoint, and a
@@ -43,14 +47,16 @@ export default function ChronologieGraph(props: any){
         setIsLoading(true)
         setError(null)
         try {
-            const res = await API.get('/cases/' + caseId + '/timeline/timestamp/' + selectedTimeStamp)
+            const res = await API.get('/cases/' + caseId + '/timeline/timestamp/' + selectedTimeStamp, {
+                params: selectedSource ? { source: selectedSource } : {},
+            })
             setDataSet(res.data)
         } catch {
             setError('Failed to load the timeline statistics.')
         } finally {
             setIsLoading(false)
         }
-    }, [caseId, selectedTimeStamp])
+    }, [caseId, selectedTimeStamp, selectedSource])
 
     React.useEffect(() => {
         loadData()

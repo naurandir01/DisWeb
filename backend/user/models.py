@@ -57,6 +57,9 @@ class AuditLog(models.Model):
         HEXDUMP_ACCESS = "HEXDUMP_ACCESS"
         REGISTRY_ACCESS = "REGISTRY_ACCESS"
         TASK_LAUNCH = "TASK_LAUNCH"          # analysis started
+        STIX_EXPORT = "STIX_EXPORT"         # STIX bundle left the platform
+        STIX_EXPORT_DELETE = "STIX_EXPORT_DELETE"  # admin purged an export snapshot
+        STIX_IMPORT = "STIX_IMPORT"         # STIX bundle ingested into the case
         IOC_CREATE = "IOC_CREATE"
         IOC_DELETE = "IOC_DELETE"
         YARA_CREATE = "YARA_CREATE"

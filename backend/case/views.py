@@ -11,12 +11,14 @@ from rest_framework.response import Response
 from back.apibase import BaseApiView
 from back.filters import apply_grid_filters
 from back.roles import IsAdminRole
-from back.meilisearch_engine import MeiliSearchClient
+from back.meilisearch_engine import MeiliSearchClient, query_documents
 from back.settings import CASE_DIRECTORY
 from user.models import AuditLog, audit_from_request
 from .models import Case
 from source.models import Source
-from artefact.models import Timeline
+from artefact.models import Timeline, Artefact, Registry
+from ioc.models import IOC
+from stix.models import StixExport
 
 
 class CasesViews(BaseApiView):
@@ -69,30 +71,68 @@ class CaseView(BaseApiView):
     permission_classes = BaseApiView.permission_classes + [IsAdminRole]
 
     def get(self, request, id_case):
-        return Response(list(Case.objects.filter(id_case=id_case).values()))
+        try:
+            case = Case.objects.get(id_case=id_case)
+        except (Case.DoesNotExist, ValueError):
+            return self.not_found()
+        return Response(list(Case.objects.filter(id_case=case.id_case).values()))
 
     def delete(self, request, id_case):
+        from django.db.models import ProtectedError
         try:
             case = Case.objects.get(id_case=id_case)
         except Case.DoesNotExist:
             return self.not_found()
-        # PROTECT FKs will refuse deletion if evidence is still linked:
-        # surface that clearly to the frontend instead of a raw 500.
-        from django.db.models import ProtectedError
-        meili_client = MeiliSearchClient.client
-        artefacts_index = meili_client.index(case.case_name + "_artefacts")
-        try:
-            audit_from_request(
-                AuditLog.Action.CASE_DELETE, request,
-                target=str(id_case),
-                detail={"name": case.case_name},
+
+        # What currently protects the case — reported explicitly so the
+        # analyst knows WHAT must be removed before deletion is possible.
+        # StixExport snapshots also PROTECT the case: an exported bundle is
+        # a record of what left the platform and must stay verifiable.
+        blockers = {}
+        blockers["sources"] = Source.objects.filter(source_case=case).count()
+        blockers["iocs"] = IOC.objects.filter(ioc_case=case).count()
+        blockers["timeline events"] = Timeline.objects.filter(timeline_case=case).count()
+        blockers["artefacts"] = Artefact.objects.filter(artefact_case=case).count()
+        blockers["registry keys"] = Registry.objects.filter(reg_source__source_case=case).count()
+        blockers["STIX exports"] = StixExport.objects.filter(export_case=case).count()
+        if any(blockers.values()):
+            listing = ", ".join(
+                f"{n} {label}" for label, n in blockers.items() if n
             )
-            artefacts_index.delete()
+            return Response(
+                {"detail": "Case still has linked evidence: " + listing + ". "
+                           "Delete or reassign them first.",
+                 "blockers": blockers},
+                status=409,
+            )
+
+        # Order matters (forensic): audit FIRST (intent), DB delete second
+        # (transactional), Meilisearch index LAST — deleting the index
+        # before the DB commit destroyed searchable data on any rollback.
+        audit_from_request(
+            AuditLog.Action.CASE_DELETE, request,
+            target=str(id_case),
+            detail={"name": case.case_name},
+        )
+        meili_client = MeiliSearchClient.client
+        index_uid = case.case_name + "_artefacts"
+        try:
             case.delete()
+            # Only now is the evidence irreversibly gone — remove the
+            # search index. Best-effort BUT verified and logged: a silent
+            # failure leaves an orphan index full of deleted evidence.
+            try:
+                meili_client.delete_index(index_uid)
+            except Exception:
+                import logging
+                logging.getLogger(__name__).exception(
+                    "Meilisearch: failed to delete index '%s' after case "
+                    "deletion (orphan index remains)", index_uid,
+                )
         except ProtectedError:
             return Response(
-                {"detail": "Case still has linked evidence (sources/artefacts/IOC). "
-                           "Delete or reassign them first."},
+                {"detail": "Case still has linked evidence (race condition — "
+                           "a record was created during deletion). Retry."},
                 status=409,
             )
         return Response({"detail": f"Case {id_case} deleted"})
@@ -106,12 +146,25 @@ class CaseTaskView(BaseApiView):
 class CaseSourceView(BaseApiView):
     """Recupere la liste des prelevements d'un cas"""
     def get(self, request, id_case):
-        return Response(list(Source.objects.filter(source_case=id_case).values()))
+        try:
+            case = Case.objects.get(id_case=id_case)
+        except (Case.DoesNotExist, ValueError):
+            return self.not_found()
+        # SECURITY: same masking as SourcesView.get — the encryption key must
+        # not leave the backend through the per-case source listing either.
+        rows = [
+            {k: v for k, v in row.items() if k != "source_key"}
+            for row in Source.objects.filter(source_case=case).values()
+        ]
+        return Response(rows)
 
 
 class CaseIndexSettingsView(BaseApiView):
     def get(self, request, id_case):
-        case = Case.objects.get(id_case=id_case)
+        try:
+            case = Case.objects.get(id_case=id_case)
+        except (Case.DoesNotExist, ValueError):
+            return self.not_found()
         meili_client = MeiliSearchClient.client
         artefacts_index = meili_client.index(case.case_name + "_artefacts")
         stats = artefacts_index.get_stats()
@@ -156,11 +209,11 @@ class CaseIOCView(BaseApiView):
         return Response({"detail": f"All IOCs of case {id_case}"})
 
 
-class CaseTimeline(BaseApiView):
-    def get(self, request, id_case):
-        case = Case.objects.get(id_case=id_case)
-        events = list(Timeline.objects.filter(timeline_case=case).values())
-        return Response(events)
+# CLEANUP: removed `CaseTimeline` — dumped ALL case events unpaged (memory
+# hazard, no server-side filtering/pagination) and was unused by the UI: the
+# grid uses /timelinemeilisearch/, the aggregates use /timeline/timestamp/.
+# Real timeline data flows through CaseTimelineCountView (aggregates),
+# CaseTimelineStartEnd/Size (SQL grid) and CaseTimelineView (Meilisearch grid).
 
 
 TIMELINE_ALLOWED_FIELDS = {
@@ -168,6 +221,32 @@ TIMELINE_ALLOWED_FIELDS = {
     "value": "timeline_value",
     "type": "timeline_type",
 }
+
+
+def _timeline_base_queryset(request, id_case):
+    """Resolve the case and the base Timeline queryset for the request.
+
+    FEATURE (source filter): optional `?source=<uuid>` restricts every
+    timeline view (aggregates + SQL grid) to one evidence source — the
+    source must belong to the case, otherwise it is ignored (no leak
+    across cases). Raises Case.DoesNotExist / ValueError from get().
+    """
+    try:
+        case = Case.objects.get(id_case=id_case)
+    except (Case.DoesNotExist, ValueError):
+        raise Case.DoesNotExist
+    queryset = Timeline.objects.filter(timeline_case=case)
+
+    source_id = request.query_params.get("source", "")
+    if source_id:
+        # restrict to a source OF THIS CASE only (authz boundary)
+        source_ids = set(
+            Source.objects.filter(source_case=case)
+            .values_list("id_source", flat=True)
+        )
+        if source_id in source_ids:
+            queryset = queryset.filter(timeline_src_id=source_id)
+    return case, queryset
 
 
 def _apply_timerange(queryset, timerange):
@@ -206,8 +285,10 @@ def _apply_timerange(queryset, timerange):
 
 class CaseTimelineStartEnd(BaseApiView):
     def get(self, request, id_case, start, end):
-        case = Case.objects.get(id_case=id_case)
-        queryset = Timeline.objects.filter(timeline_case=case)
+        try:
+            _, queryset = _timeline_base_queryset(request, id_case)
+        except (Case.DoesNotExist, ValueError):
+            return self.not_found()
 
         timerange = request.query_params.get("timerange", "")
         if timerange:
@@ -220,8 +301,10 @@ class CaseTimelineStartEnd(BaseApiView):
 
 class CaseTimelineSize(BaseApiView):
     def get(self, request, id_case):
-        case = Case.objects.get(id_case=id_case)
-        queryset = Timeline.objects.filter(timeline_case=case)
+        try:
+            _, queryset = _timeline_base_queryset(request, id_case)
+        except (Case.DoesNotExist, ValueError):
+            return self.not_found()
 
         timerange = request.query_params.get("timerange", "")
         if timerange:
@@ -234,53 +317,54 @@ class CaseTimelineSize(BaseApiView):
 
 class CaseTimelineViewMinMax(BaseApiView):
     def get(self, request, id_case):
-        case = Case.objects.get(id_case=id_case)
+        try:
+            _, queryset = _timeline_base_queryset(request, id_case)
+        except (Case.DoesNotExist, ValueError):
+            return self.not_found()
         # FIX (bug #7): aggregate(ExtractYear(...)) is invalid —
         # use Min/Max on the timestamp field directly.
-        min_max = Timeline.objects.filter(timeline_case=case).aggregate(
-            min=Min("timeline_ts"), max=Max("timeline_ts")
-        )
+        min_max = queryset.aggregate(min=Min("timeline_ts"), max=Max("timeline_ts"))
         return Response({
             "min": str(min_max["min"]),
             "max": str(min_max["max"]),
         })
 
 
-class CaseTimelineViewYears(BaseApiView):
-    def get(self, request, id_case):
-        case = Case.objects.get(id_case=id_case)
-        event_by_year = (
-            Timeline.objects.filter(timeline_case=case)
-            .annotate(ts=ExtractYear("timeline_ts"))
-            .values("ts")
-            .annotate(count=Count("ts"))
-            .order_by("ts")
-            .values("ts", "count")
-        )
-        return Response(list(event_by_year))
+# CLEANUP: removed `CaseTimelineViewYears` — redundant with
+# CaseTimelineCountView, which now handles the empty-timestamp root view
+# (events grouped by year) through the same _grouped() helper.
 
 
 class CaseTimelineCountView(BaseApiView):
-    def get(self, request, id_case, timestamp):
-        case = Case.objects.get(id_case=id_case)
+    # CLEANUP: absorbed the removed `CaseTimelineViewYears` class — the root
+    # view (empty timestamp) returns events grouped by year, same shape {ts, count}.
+    def get(self, request, id_case, timestamp=None):
+        try:
+            _, queryset = _timeline_base_queryset(request, id_case)
+        except (Case.DoesNotExist, ValueError):
+            return self.not_found()
+
+        if not timestamp:
+            # Root view: events grouped by year
+            return Response(self._grouped(queryset, ExtractYear, ""))
 
         m = re.match(r"^(\d{4})$", timestamp)
         if m:
-            return Response(self.get_event_by_year(m.group(1), case))
+            return Response(self.get_event_by_year(queryset, m.group(1)))
         m = re.match(r"^(\d{4})-(\d{2})$", timestamp)
         if m:
-            return Response(self.get_event_by_month(m.group(1), m.group(2), case))
+            return Response(self.get_event_by_month(queryset, m.group(1), m.group(2)))
         m = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", timestamp)
         if m:
-            return Response(self.get_event_by_day(m.group(1), m.group(2), m.group(3), case))
+            return Response(self.get_event_by_day(queryset, m.group(1), m.group(2), m.group(3)))
         m = re.match(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2})$", timestamp)
         if m:
             return Response(self.get_event_by_hour(
-                m.group(1), m.group(2), m.group(3), m.group(4), case))
+                queryset, m.group(1), m.group(2), m.group(3), m.group(4)))
         m = re.match(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$", timestamp)
         if m:
             return Response(self.get_event_by_minute(
-                m.group(1), m.group(2), m.group(3), m.group(4), m.group(5), case))
+                queryset, m.group(1), m.group(2), m.group(3), m.group(4), m.group(5)))
         return Response([])
 
     def _grouped(self, queryset, extract_fn, prefix, suffix=""):
@@ -303,55 +387,57 @@ class CaseTimelineCountView(BaseApiView):
             events.append({"ts": f"{prefix}{ts}{suffix}", "count": event["count"]})
         return events
 
-    def get_event_by_year(self, year, case):
-        qs = Timeline.objects.filter(timeline_ts__year=year, timeline_case=case)
-        return self._grouped(qs, ExtractMonth, f"{year}-")
+    # NOTE (source filter): these helpers receive an ALREADY-FILTERED
+    # queryset (case + optional ?source=...) — they only add the
+    # date-part restriction of the current drill-down level.
+    def get_event_by_year(self, qs, year):
+        return self._grouped(qs.filter(timeline_ts__year=year), ExtractMonth, f"{year}-")
 
-    def get_event_by_month(self, year, month, case):
-        qs = Timeline.objects.filter(
-            timeline_ts__year=year, timeline_ts__month=month, timeline_case=case
-        )
-        return self._grouped(qs, ExtractDay, f"{year}-{month}-")
+    def get_event_by_month(self, qs, year, month):
+        return self._grouped(
+            qs.filter(timeline_ts__year=year, timeline_ts__month=month),
+            ExtractDay, f"{year}-{month}-")
 
-    def get_event_by_day(self, year, month, day, case):
-        qs = Timeline.objects.filter(
-            timeline_ts__year=year, timeline_ts__month=month,
-            timeline_ts__day=day, timeline_case=case,
-        )
-        return self._grouped(qs, ExtractHour, f"{year}-{month}-{day}T")
+    def get_event_by_day(self, qs, year, month, day):
+        return self._grouped(
+            qs.filter(timeline_ts__year=year, timeline_ts__month=month,
+                      timeline_ts__day=day),
+            ExtractHour, f"{year}-{month}-{day}T")
 
-    def get_event_by_hour(self, year, month, day, hour, case):
-        qs = Timeline.objects.filter(
-            timeline_ts__year=year, timeline_ts__month=month,
-            timeline_ts__day=day, timeline_ts__hour=hour, timeline_case=case,
-        )
-        return self._grouped(qs, ExtractMinute, f"{year}-{month}-{day}T{hour}:")
+    def get_event_by_hour(self, qs, year, month, day, hour):
+        return self._grouped(
+            qs.filter(timeline_ts__year=year, timeline_ts__month=month,
+                      timeline_ts__day=day, timeline_ts__hour=hour),
+            ExtractMinute, f"{year}-{month}-{day}T{hour}:")
 
-    def get_event_by_minute(self, year, month, day, hour, minute, case):
-        qs = Timeline.objects.filter(
-            timeline_ts__year=year, timeline_ts__month=month,
-            timeline_ts__day=day, timeline_ts__hour=hour,
-            timeline_ts__minute=minute, timeline_case=case,
-        )
-        return self._grouped(qs, ExtractSecond, f"{year}-{month}-{day}T{hour}:{minute}:")
+    def get_event_by_minute(self, qs, year, month, day, hour, minute):
+        return self._grouped(
+            qs.filter(timeline_ts__year=year, timeline_ts__month=month,
+                      timeline_ts__day=day, timeline_ts__hour=hour,
+                      timeline_ts__minute=minute),
+            ExtractSecond, f"{year}-{month}-{day}T{hour}:{minute}:")
 
 
 class CaseTimelineView(BaseApiView):
     def get(self, request, id_case):
-        case = Case.objects.get(id_case=id_case)
+        try:
+            case = Case.objects.get(id_case=id_case)
+        except (Case.DoesNotExist, ValueError):
+            return self.not_found()
         filter_param = request.query_params.get("filter")
         offset = request.query_params.get("offset", "0")
         limit = request.query_params.get("limit", "100")
         sort = request.query_params.get("sort", "")
 
         meili_client = MeiliSearchClient.client
-        index = meili_client.index(case.case_name + "_artefacts")
 
-        params = {"filter": filter_param, "offset": int(offset), "limit": int(limit)}
+        params = { "filter": filter_param, "offset": int(offset), "limit": int(limit) }
         if sort:
             params["sort"] = [sort]
 
-        query = index.get_documents(params)
+        # Self-healing wrapper: repairs stale filterableAttributes
+        # (invalid_document_filter) transparently instead of surfacing a 400
+        query = query_documents(case, params)
         return Response({
             "total": query.total,
             "hits": [vars(res) for res in query.results],
