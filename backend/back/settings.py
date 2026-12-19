@@ -62,6 +62,7 @@ INSTALLED_APPS = [
     "source.apps.SourceConfig",
     "user.apps.UserConfig",
     "stix.apps.StixConfig",
+    "hayabusa.apps.HayabusaConfig",
     "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",
@@ -182,6 +183,12 @@ else:
     }
 
 CASE_DIRECTORY = CaseDirectory.PATH 
+
+# Hayabusa release zip upload (setting -> rules, up to 100 MB): Django's
+# defaults (2.5 MB in-memory / 100 files) are tuned for tiny forms.
+DATA_UPLOAD_MAX_MEMORY_SIZE = 100 * 1024 * 1024
+FILE_UPLOAD_MAX_MEMORY_SIZE = 100 * 1024 * 1024
+
 # Password validation
 # https://docs.djangoproject.com/en/5.1/ref/settings/#auth-password-validators
 

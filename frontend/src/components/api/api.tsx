@@ -161,6 +161,40 @@ export const settingsAPI = {
     updateIntegritySettings : (enabled:boolean,intervalMinutes:number) =>
         api.put('/settings/integrity/',{enabled:enabled,interval_minutes:intervalMinutes}),
     getIntegrityAudits : (limit:number=50) => api.get(`/audit/?action=SOURCE_HASH_VERIFY&limit=${limit}`),
+    // Admin: inspect / update the Hayabusa rules directory
+    getHayabusaRules : () => api.get('/settings/hayabusa/rules/'),
+    updateHayabusaRules : () => api.post('/settings/hayabusa/rules/'),
+    // Admin: install a Hayabusa release .zip (replaces external/hayabusa)
+    uploadHayabusaZip : (file: File) => {
+        const body = new FormData();
+        body.append('hayabusa_zip', file);
+        return api.post('/settings/hayabusa/rules/', body,
+            { headers: { 'Content-Type': 'multipart/form-data' } });
+    },
+}
+
+export interface HayabusaRulesStatus {
+    exists: boolean;
+    rule_count: number;
+    file_count: number;
+    rule_files: string[];
+    git_head: string;
+    version: string;
+    rules_dir: string;
+}
+
+export interface YaraRule {
+    id_yararule: string;
+    yararule_name: string;
+    yararule_description: string;
+    yararule_path?: string;
+    yararule_content?: string;
+}
+
+export interface IocType {
+    id_ioctype: string;
+    ioctype_value: string;
+    ioctype_description: string;
 }
 
 export interface IntegritySettings {

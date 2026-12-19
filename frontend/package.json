@@ -13,13 +13,14 @@
     "@meilisearch/instant-meilisearch": "^0.27.0",
     "@mui/icons-material": "^7",
     "@mui/lab": "latest",
-    "@mui/material": "latest",
+    "@mui/material": "7.1.0",
     "@mui/x-charts": "latest",
     "@mui/x-data-grid": "8.29.6",
     "@mui/x-tree-view": "latest",
     "@svar-ui/react-grid": "^2.3.2",
     "@tanstack/react-query": "^5.90.18",
     "@toolpad/core": "0.16.0",
+    "@xterm/addon-fit": "latest",
     "@xterm/xterm": "^5.5.0",
     "7zip": "^0.0.6",
     "algoliasearch": "^5.35.0",
@@ -37,8 +38,7 @@
     "react-xtermjs": "^1.0.9",
     "sql.js": "^1.12.0",
     "swr": "^2.3.0",
-    "uuid": "^11.0.5",
-    "@xterm/addon-fit": "latest"
+    "uuid": "^11.0.5"
   },
   "devDependencies": {
     "@types/js-cookie": "^3.0.6",

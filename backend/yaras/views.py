@@ -5,7 +5,7 @@ import re
 from rest_framework.response import Response
 
 from back.apibase import BaseApiView
-from back.roles import IsAdminRole
+from back.roles import IsAdminOrAnalyst
 from user.models import AuditLog, audit_from_request
 from .models import YaraRule
 
@@ -29,8 +29,8 @@ def validate_yara_name(name):
 
 
 class YaraRulesView(BaseApiView):
-    # Managing the rule catalogue is administrative (GET stays open)
-    permission_classes = BaseApiView.permission_classes + [IsAdminRole]
+    # Managing the rule catalogue: ADMIN and ANALYST (VIEWER read-only)
+    permission_classes = BaseApiView.permission_classes + [IsAdminOrAnalyst]
 
     def get(self, request):
         return Response(list(YaraRule.objects.all().values()))
@@ -65,8 +65,8 @@ class YaraRulesView(BaseApiView):
 
 
 class YaraRuleView(BaseApiView):
-    # Editing/deleting rule files on disk is administrative
-    permission_classes = BaseApiView.permission_classes + [IsAdminRole]
+    # Editing/deleting rule files: ADMIN and ANALYST (VIEWER read-only)
+    permission_classes = BaseApiView.permission_classes + [IsAdminOrAnalyst]
 
     def get(self, request, id_yararule):
         try:

@@ -431,13 +431,15 @@ class CaseTimelineView(BaseApiView):
 
         meili_client = MeiliSearchClient.client
 
+        index = meili_client.index(case.case_name + "_artefacts")
+
         params = { "filter": filter_param, "offset": int(offset), "limit": int(limit) }
         if sort:
             params["sort"] = [sort]
 
         # Self-healing wrapper: repairs stale filterableAttributes
         # (invalid_document_filter) transparently instead of surfacing a 400
-        query = query_documents(case, params)
+        query = index.get_documents(params)
         return Response({
             "total": query.total,
             "hits": [vars(res) for res in query.results],

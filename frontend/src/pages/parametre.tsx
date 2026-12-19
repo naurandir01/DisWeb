@@ -5,6 +5,7 @@ import IocTypes from '../components/parametre/ioctype';
 import IrisWeb from '../components/parametre/irisweb';
 import OpenCti from '../components/parametre/opencti';
 import YaraRules from '../components/parametre/yararules';
+import HayabusaRules from '../components/parametre/hayabusarules';
 import IntegritySettingsPanel from '../components/parametre/integritysettings';
 import { PageContainer } from '@toolpad/core';
 
@@ -21,6 +22,9 @@ export default function Parametres(props: any){
                     </Grid>
                     <Grid size={12}>
                         <YaraRules/>
+                    </Grid>
+                    <Grid size={12}>
+                        <HayabusaRules/>
                     </Grid>
                     <Grid size={12}>
                         <IrisWeb/>

@@ -30,6 +30,7 @@ urlpatterns = [
     path("api/",include("source.urls")),
     path("api/",include("user.urls")),
     path("api/",include("stix.urls")),
+    path("api/",include("hayabusa.urls")),
     path("api/token/", jwt_views.TokenObtainPairView.as_view(), name="token_obtain_pair"),
     path("api/token/refresh/", jwt_views.TokenRefreshView.as_view(), name="token_refresh"),
 ] + static(settings.STATIC_URL,document_root=settings.STATIC_ROOT)

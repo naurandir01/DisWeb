@@ -291,6 +291,187 @@ def _dissect_engine():
     return dissect_engine
 
 
+class HayabusaRulesTests(TestCase):
+    def _engine(self):
+        from hayabusa import engine
+        return engine
+
+    def test_inspect_counts_rule_files_only(self):
+        import os, tempfile
+        engine = self._engine()
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "rule_a.yml"), "w") as f:
+                f.write("title: a\nrule:\n  id: a\n")
+            with open(os.path.join(d, "config.txt"), "w") as f:
+                f.write("not yaml")
+            os.makedirs(os.path.join(d, ".git"))
+            with open(os.path.join(d, ".git", "rule.yml"), "w") as f:
+                f.write("rule:\n")
+            info = engine.inspect_rules_dir(d)
+            self.assertTrue(info["exists"])
+            self.assertEqual(info["rule_count"], 1)
+            self.assertEqual(info["rule_files"], ["rule_a.yml"])
+
+    def test_inspect_missing_dir(self):
+        engine = self._engine()
+        info = engine.inspect_rules_dir("/nonexistent/hayabusa/rules")
+        self.assertFalse(info["exists"])
+        self.assertEqual(info["rule_count"], 0)
+
+    def test_rules_endpoint_requires_admin_for_update(self):
+        user = User.objects.create_user("analyst", password="x")
+        Profile.objects.get_or_create(user=user, defaults={"role": "ANALYST"})
+        client = _client_for(user)
+        res = client.post("/api/settings/hayabusa/rules/")
+        self.assertEqual(res.status_code, 403)
+
+    def test_rules_endpoint_get_status(self):
+        user = User.objects.create_user("admin", password="x")
+        Profile.objects.get_or_create(user=user, defaults={"role": "ADMIN"})
+        client = _client_for(user)
+        res = client.get("/api/settings/hayabusa/rules/")
+        self.assertEqual(res.status_code, 200)
+        self.assertIn("rule_count", res.data)
+
+    def test_update_endpoint_audits(self):
+        from unittest.mock import patch
+        user = User.objects.create_user("admin2", password="x")
+        Profile.objects.get_or_create(user=user, defaults={"role": "ADMIN"})
+        client = _client_for(user)
+        fake = {
+            "ok": True, "returncode": 0, "stdout": "", "stderr": "",
+            "rule_count_before": 0, "rule_count_after": 2,
+        }
+        with patch("hayabusa.engine.update_rules", return_value=fake):
+            res = client.post("/api/settings/hayabusa/rules/")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data["rule_count_after"], 2)
+        self.assertTrue(AuditLog.objects.filter(
+            action="HAYABUSA_RULES_UPDATE").exists())
+
+
+    def test_rule_detail_endpoint_with_trailing_slash(self):
+        # Regression: the pattern used to be 'yara/<uuid>' without a trailing
+        # slash while the frontend requests '/yara/<uuid>/' — POST then 404'd.
+        user = User.objects.create_user("ruleadmin", password="x")
+        Profile.objects.create(user=user, role="ADMIN")
+        client = _client_for(user)
+        res = client.post("/api/yara/", {
+            "yararule_name": "DetailRule",
+            "yararule_description": "",
+            "yararule_content": "rule DetailRule { condition: false }",
+        })
+        rule_id = res.data["id_yararule"]
+        res = client.get(f"/api/yara/{rule_id}/")
+        self.assertEqual(res.status_code, 200)
+        self.assertIn("rule DetailRule", res.data["yararule_content"])
+
+
+class YaraPermissionTests(TestCase):
+    def test_analyst_can_create_and_viewer_cannot(self):
+        analyst = User.objects.create_user("yanalyst", password="x")
+        Profile.objects.create(user=analyst, role="ANALYST")
+        res = _client_for(analyst).post("/api/yara/", {
+            "yararule_name": "AnalystRule",
+            "yararule_description": "from analyst",
+            "yararule_content": "rule AnalystRule { condition: false }",
+        })
+        self.assertEqual(res.status_code, 201)
+        viewer = User.objects.create_user("yviewer", password="x")
+        Profile.objects.create(user=viewer, role="VIEWER")
+        res = _client_for(viewer).post("/api/yara/", {
+            "yararule_name": "ViewerRule",
+            "yararule_content": "rule ViewerRule { condition: false }",
+        })
+        self.assertEqual(res.status_code, 403)
+
+
+class HayabusaZipUploadTests(TestCase):
+    def _zip(self, files):
+        import io, zipfile
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            for name, content in files.items():
+                zf.writestr(name, content)
+        buf.seek(0)
+        return buf
+
+    def test_install_zip_replaces_target(self):
+        import os, tempfile
+        from hayabusa import engine
+        with tempfile.TemporaryDirectory() as work:
+            target = os.path.join(work, "hayabusa")
+            os.makedirs(os.path.join(target, "rules"))
+            with open(os.path.join(target, "old.txt"), "w") as f:
+                f.write("old")
+            zpath = os.path.join(work, "hayabusa.zip")
+            with open(zpath, "wb") as f:
+                f.write(self._zip({
+                    "hayabusa-3.1.0/hayabusa": "ELF",
+                    "hayabusa-3.1.0/rules/r.yml": "title: x\nrule:\n  id: x\n",
+                    "hayabusa-3.1.0/rules/other.yml": "title: y\nrule:\n  id: y\n",
+                }).getvalue())
+            res = engine.install_zip(zpath, target)
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(res["rule_count_after"], 2)
+            self.assertFalse(os.path.exists(os.path.join(target, "old.txt")))
+            self.assertTrue(os.path.isfile(os.path.join(target, "hayabusa")))
+            self.assertTrue(os.path.isdir(os.path.join(target, "rules")))
+
+    def test_install_zip_rejects_traversal(self):
+        import os, tempfile
+        from hayabusa import engine
+        with tempfile.TemporaryDirectory() as work:
+            target = os.path.join(work, "hayabusa")
+            os.makedirs(os.path.join(target, "rules"))
+            zpath = os.path.join(work, "bad.zip")
+            with open(zpath, "wb") as f:
+                f.write(self._zip({"../../evil.txt": "x"}).getvalue())
+            res = engine.install_zip(zpath, target)
+            self.assertFalse(res["ok"])
+            self.assertIn("Unsafe path", res["error"])
+            self.assertTrue(os.path.isdir(os.path.join(target, "rules")))
+
+    def test_install_zip_rejects_non_hayabusa_archive(self):
+        import os, tempfile
+        from hayabusa import engine
+        with tempfile.TemporaryDirectory() as work:
+            target = os.path.join(work, "hayabusa")
+            os.makedirs(target)
+            zpath = os.path.join(work, "random.zip")
+            with open(zpath, "wb") as f:
+                f.write(self._zip({"docs/readme.txt": "hello"}).getvalue())
+            res = engine.install_zip(zpath, target)
+            self.assertFalse(res["ok"])
+
+    def test_upload_endpoint_requires_admin(self):
+        user = User.objects.create_user("viewer", password="x")
+        Profile.objects.get_or_create(user=user, defaults={"role": "VIEWER"})
+        client = _client_for(user)
+        res = client.post("/api/settings/hayabusa/rules/", {
+            "hayabusa_zip": self._zip({"hayabusa/rules/r.yml": "rule:\n"}),
+        }, format="multipart")
+        self.assertEqual(res.status_code, 403)
+
+    def test_upload_endpoint_installs_and_audits(self):
+        from unittest.mock import patch
+        user = User.objects.create_user("admin3", password="x")
+        Profile.objects.get_or_create(user=user, defaults={"role": "ADMIN"})
+        client = _client_for(user)
+        fake = {"ok": True, "error": "", "rule_count_before": 0,
+                "rule_count_after": 3, "files": 5}
+        z = self._zip({"hayabusa/rules/r.yml": "rule:\n"})
+        z.name = "hayabusa.zip"
+        with patch("hayabusa.engine.install_zip", return_value=fake) as patched:
+            res = client.post("/api/settings/hayabusa/rules/",
+                              {"hayabusa_zip": z}, format="multipart")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data["rule_count_after"], 3)
+        self.assertTrue(patched.called)
+        entry = AuditLog.objects.filter(action="HAYABUSA_RULES_UPDATE").first()
+        self.assertEqual(entry.detail["mode"], "zip")
+
+
 class _patch_target_open:
     def __init__(self, module, fake_open):
         self.module = module

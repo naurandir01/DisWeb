@@ -1,8 +1,8 @@
 // frontend/src/components/artefact/hayabusa.tsx
 'use client'
 import * as React from 'react';
-import { Alert, Box, Chip, Stack, Tooltip, Typography } from '@mui/material';
-import { DataGrid, GridColDef, GridFilterModel, GridPaginationModel, GridSortModel } from '@mui/x-data-grid';
+import { Alert, Box, Card, CardContent, CardHeader, Chip, Grid, Stack, Tooltip, Typography } from '@mui/material';
+import { DataGrid, GridColDef, GridFilterModel, GridPaginationModel, GridSortModel, GridToolbarColumnsButton, GridToolbarContainer, GridToolbarDensitySelector, GridToolbarExport, GridToolbarFilterButton, GridToolbarQuickFilter } from '@mui/x-data-grid';
 import { CheckCircle, Error, NotStarted } from '@mui/icons-material';
 import { CircularProgress } from '@mui/material';
 import { artefactAPI } from '../api/api';
@@ -49,6 +49,7 @@ function levelColor(level: any) {
 
 export default function Hayabusa(props: any){
     const source = props.source
+    const [selectedRow, setSelectedRow] = React.useState<any>({});
 
     // PHASE 2: push-first status via the shared hook — no polling loop while
     // the WebSocket is up; the grid reloads when the analysis completes.
@@ -152,46 +153,196 @@ export default function Hayabusa(props: any){
         </Tooltip>
     )
 
-    return (
-        <Stack direction="row" spacing={1} alignItems="center" sx={{mb: 1}}>
+    // Findings summary placed in the DataGrid toolbar (top bar), on the same
+    // row as the built-in columns / filters / density controls and quick search.
+    const toolbar = () => (
+        <GridToolbarContainer sx={{gap: 1, py: 0.5, px: 2, flexWrap: 'wrap'}}>
             {statusBadge}
-            {rowCount >= 0 && (
-                <Typography variant="caption" color="text.secondary">
-                    {rowCount.toLocaleString()} findings
-                </Typography>
-            )}
+            <Typography variant="subtitle2" fontWeight="bold">
+                Hayabusa findings
+            </Typography>
+            <Chip
+                size="small" variant="outlined" color="primary"
+                label={rowCount >= 0 ? `${rowCount.toLocaleString()} finding(s)` : '—'}
+            />
             {taskStatus === 'PENDING' && (
-                <Chip size="small" color="info" variant="outlined" label="Analysis in progress — results will load automatically"/>
+                <Chip size="small" color="info" variant="outlined"
+                      label="Analysis in progress — results will load automatically"/>
             )}
-            <Box sx={{flexGrow: 1, width: '100%'}}>
+            {error && (
+                <Alert severity="error" onClose={() => setError(null)} sx={{py: 0}}>
+                    Failed to load the Hayabusa results.
+                </Alert>
+            )}
+            <Box sx={{flexGrow: 1}} />
+            <GridToolbarFilterButton />
+            <GridToolbarColumnsButton />
+            <GridToolbarDensitySelector />
+            <GridToolbarExport />
+            <GridToolbarQuickFilter />
+        </GridToolbarContainer>
+    )
+
+    // Fields displayed in their own grid columns or known bookkeeping keys —
+    // everything else is extra information, shown in the ExtraFieldInfo card.
+    const notToDisplay = ['id', 'domain', 'source', 'case', 'plugin', 'generated', 'classification',
+        'Timestamp', 'Level', 'RuleTitle', 'Computer', 'EventID', 'Channel', 'RecordID']
+
+    const detailsKeys = Object.keys(selectedRow).filter(k => !notToDisplay.includes(k))
+
+    // Human-readable label for a raw JSON field name
+    // (e.g. 'RuleTitle' -> 'Rule Title', 'EventTemplateId' -> 'Event Template Id')
+    const FIELD_LABELS: Record<string, string> = {
+        'RuleTitle': 'Rule Title',
+        'RuleName': 'Rule Name',
+        'EventID': 'Event ID',
+        'RecordID': 'Record ID',
+        'EventTemplateId': 'Event Template ID',
+        'ExtraFieldInfo': 'Extra Field Info',
+        'MitigationTargets': 'Mitigation Targets',
+        'MITRETactics': 'MITRE Tactics',
+        'MITRETags': 'MITRE Tags',
+        'CreationDate': 'Creation Date',
+        'SrcIP': 'Source IP',
+        'DstIP': 'Destination IP',
+    }
+    function fieldLabel(key: string) {
+        return FIELD_LABELS[key]
+            ?? key
+                // snake_case and camelCase -> spaced words, ALLCAPS kept
+                .replace(/_/g, ' ')
+                .replace(/([a-z])([A-Z])/g, '$1 $2')
+                .replace(/^\w/, c => c.toUpperCase())
+    }
+
+    // Flatten an arbitrary value into readable text: objects/arrays become
+    // "key: value" lines instead of raw JSON, primitives stay untouched.
+    function humanValue(value: any, indent = 0): string {
+        if (value === null || value === undefined || value === '') return '—'
+        if (Array.isArray(value)) {
+            if (value.length === 0) return '—'
+            return value.map(v => humanValue(v, indent)).filter(v => v !== '—').join(', ') || '—'
+        }
+        if (typeof value === 'object') {
+            const entries = Object.entries(value)
+            if (entries.length === 0) return '—'
+            const pad = ' '.repeat(indent * 2 + 2)
+            return entries
+                .filter(([, v]) => v !== null && v !== undefined && v !== '')
+                .map(([k, v]) => {
+                    const label = fieldLabel(k)
+                    if (v !== null && typeof v === 'object')
+                        return `${label}:\n${pad}${humanValue(v, indent + 1)}`
+                    return `${label}: ${humanValue(v, indent)}`
+                })
+                .join('\n') || '—'
+        }
+        return String(value)
+    }
+
+    return (
+        <Card sx={{ height: 1100, width: 'inherit' }}>
+            <CardContent sx={{pt: 1}}>
                 {error && <Alert severity="error" sx={{mb: 1}} onClose={() => setError(null)}>{error}</Alert>}
-                <Box sx={{width: '100%', height: 780}}>
-                    <DataGrid columns={columns} rows={searchQuery}
-                        showToolbar
-                        getRowHeight={() => 'auto'}
-                        loading={isLoading}
-                        key={'artefact-data-grid-' + source.id_source + '-hayabusa'}
+                <Grid container spacing={2} sx={{justifyContent: "flex-start", alignItems: "flex-start"}}>
+                    <Grid size={6}>
+                        <Box sx={{height: 900}}>
+                            <DataGrid columns={columns} rows={searchQuery}
+                                showToolbar
+                                slots={{toolbar: toolbar}}
+                                getRowHeight={() => 'auto'}
+                                loading={isLoading}
+                                onRowClick={(params: any) => setSelectedRow(params.row)}
 
-                        paginationMode='server'
-                        paginationModel={paginationModel}
-                        onPaginationModelChange={setPaginationModel}
-                        rowCount={rowCount}
+                                paginationMode='server'
+                                paginationModel={paginationModel}
+                                onPaginationModelChange={setPaginationModel}
+                                rowCount={rowCount}
 
-                        filterMode='server'
-                        onFilterModelChange={setFilterModel}
-                        filterModel={filterModel}
+                                filterMode='server'
+                                onFilterModelChange={setFilterModel}
+                                filterModel={filterModel}
 
-                        sortingMode="server"
-                        onSortModelChange={setSortModel}
-                        sortModel={sortModel}
-                        localeText={{ noRowsLabel: taskStatus === 'PENDING'
-                            ? 'Hayabusa analysis in progress…'
-                            : taskStatus === 'NOT FOUND'
-                            ? 'No data — launch the Hayabusa analysis first'
-                            : 'No findings' }}
-                    />
-                </Box>
-            </Box>
-        </Stack>
+                                sortingMode="server"
+                                onSortModelChange={setSortModel}
+                                sortModel={sortModel}
+                                localeText={{ noRowsLabel: taskStatus === 'PENDING'
+                                    ? 'Hayabusa analysis in progress…'
+                                    : taskStatus === 'NOT FOUND'
+                                    ? 'No data — launch the Hayabusa analysis first'
+                                    : 'No findings' }}
+                            />
+                        </Box>
+                    </Grid>
+                    <Grid size={6}>
+                        <Stack spacing={2}>
+                            <Card variant="outlined" sx={{width: '100%', maxHeight: 420, display: 'flex', flexDirection: 'column'}}>
+                                <CardHeader
+                                    title="Finding Details"
+                                    sx={{flexShrink: 0}}
+                                    subheader={selectedRow.RuleTitle !== undefined
+                                        ? <Stack direction="row" spacing={1} alignItems="center" sx={{mt: 0.5}}>
+                                            <Chip size="small" color={levelColor(selectedRow.Level)}
+                                                  variant="outlined"
+                                                  label={`Level ${selectedRow.Level ?? '-'}`}/>
+                                            <Chip size="small" variant="outlined"
+                                                  label={`ID ${selectedRow.EventID ?? '-'}`}/>
+                                          </Stack>
+                                        : undefined}/>
+                                <CardContent sx={{overflowY: 'auto', minHeight: 0}}>
+                                    {Object.keys(selectedRow).length === 0 ? (
+                                        <Typography variant="body2" color="text.secondary">
+                                            Click a finding in the grid to inspect its complete record.
+                                        </Typography>
+                                    ) : (
+                                        <Stack spacing={0.75}>
+                                            {['Timestamp', 'Computer', 'Channel', 'RecordID'].map((key: string) => (
+                                                <Stack key={key} direction="row" spacing={1}
+                                                       sx={{ minHeight: 28, borderBottom: '1px dashed rgba(0,0,0,0.08)' }}>
+                                                    <Typography variant="caption" color="text.secondary"
+                                                                fontFamily="monospace" sx={{ minWidth: 160 }}>
+                                                        {key}
+                                                    </Typography>
+                                                      <Typography variant="body2" sx={{ wordBreak: 'break-all', whiteSpace: 'pre-wrap' }}>
+                                                          {humanValue(selectedRow[key])}
+                                                      </Typography>
+                                                </Stack>
+                                            ))}
+                                        </Stack>
+                                    )}
+                                </CardContent>
+                            </Card>
+                            <Card variant="outlined" sx={{width: '100%', maxHeight: 420, display: 'flex', flexDirection: 'column'}}>
+                                <CardHeader title="Extra Field Info" sx={{flexShrink: 0}}/>
+                                <CardContent sx={{overflowY: 'auto', minHeight: 0}}>
+                                    {Object.keys(selectedRow).length === 0 || detailsKeys.length === 0 ? (
+                                        <Typography variant="body2" color="text.secondary">
+                                            {Object.keys(selectedRow).length === 0
+                                                ? 'Select a finding to see its additional fields.'
+                                                : 'No additional fields for this finding.'}
+                                        </Typography>
+                                    ) : (
+                                        <Stack spacing={0.75}>
+                                            {detailsKeys.map((key: string) => (
+                                                <Stack key={key} direction="row" spacing={1}
+                                                       sx={{ minHeight: 28, borderBottom: '1px dashed rgba(0,0,0,0.08)' }}>
+                                                    <Typography variant="caption" color="text.secondary"
+                                                                fontFamily="monospace" sx={{ minWidth: 160 }}>
+                                                        {fieldLabel(key)}
+                                                    </Typography>
+                                                    <Typography variant="body2" sx={{ wordBreak: 'break-all', whiteSpace: 'pre-wrap' }}>
+                                                        {humanValue(selectedRow[key])}
+                                                    </Typography>
+                                                </Stack>
+                                            ))}
+                                        </Stack>
+                                    )}
+                                </CardContent>
+                            </Card>
+                        </Stack>
+                    </Grid>
+                </Grid>
+            </CardContent>
+        </Card>
     )
 }

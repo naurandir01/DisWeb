@@ -466,13 +466,17 @@ class DissectEngine:
             if extracted == 0:
                 return []
 
-            out_json = os.path.join(tmp_dir, "hayabusa.json")
+            # FIX: Hayabusa picks the output format from the file extension:
+            # `.json` yields CSV, `.jsonl` yields JSON-lines. Without this the
+            # CSV output made `_json.loads(line)` fail with
+            # "Extra data: line 1 column 12".
+            out_json = os.path.join(tmp_dir, "hayabusa.jsonl")
             # FIX: shell=True with interpolated paths (image name can contain
             # spaces/quotes/shell metacharacters) -> argv list, no shell.
             cmd = [
-                "/backend/external/hayabusa/hayabusa", "json-timeline",
+                "/backend/external/hayabusa/hayabusa", "dfir-timeline",
                 "--no-wizard", "-d", tmp_dir, "-A", "-D", "-n", "-u",
-                "-C", "-L", "-o", out_json,
+                "-C", "-t", "jsonl", "-o", out_json,
             ]
             subprocess.check_output(cmd, shell=False)
 
@@ -480,8 +484,13 @@ class DissectEngine:
             with open(out_json, 'r') as f:
                 for line in f:
                     line = line.strip()
-                    if line:
+                    if not line:
+                        continue
+                    try:
                         result_json.append(_json.loads(line))
+                    except _json.JSONDecodeError:
+                        # Skip any banner/progress line hayabusa interleaved.
+                        continue
             return result_json
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)

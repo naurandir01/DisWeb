@@ -64,7 +64,8 @@ class AuditLog(models.Model):
         IOC_DELETE = "IOC_DELETE"
         YARA_CREATE = "YARA_CREATE"
         YARA_DELETE = "YARA_DELETE"
-        LOGOUT = "LOGOUT"                    # refresh token blacklisted
+        HAYABUSA_RULES_UPDATE = "HAYABUSA_RULES_UPDATE"  # admin pulled hayabusa-rules
+        LOGOUT = "LOGOUT"                   # refresh token blacklisted
 
     id_auditlog = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     timestamp = models.DateTimeField(auto_now_add=True, db_index=True)
