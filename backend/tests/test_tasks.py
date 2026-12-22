@@ -338,6 +338,20 @@ class RelaunchTests(TestCase):
         res = self._post("regf")
         self.assertEqual(res.status_code, 409)
 
+    def test_relaunch_generic_plugin_declared_on_source(self):
+        # A Dissect plugin declared by the engine: relaunch is allowed and
+        # routes through the generic plugin runner.
+        self.src.source_plugins = [{"name": "usbstory", "output": "records", "doc": ""}]
+        self.src.save()
+        res = self._post("usbstory")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(Task.objects.get(
+            task_src=self.src, task_type="usbstory").task_status, "PENDING")
+
+    def test_relaunch_generic_plugin_unknown_refused(self):
+        res = self._post("not_a_real_plugin")
+        self.assertEqual(res.status_code, 400)
+
     def test_relaunch_requires_analyst_or_admin(self):
         viewer = User.objects.create_user("vw", password="x")
         Profile.objects.create(user=viewer, role="VIEWER")

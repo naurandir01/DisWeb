@@ -96,6 +96,9 @@ export const artefactAPI = {
     getSourceRegistryDataGrid: (id_source:any,min:any,max:any,params:any)=> api.get(`/sources/${id_source}/registry/${min}/${max}`,params),
     getSourceRegistrySize: (id_source:any,params:any)=> api.get(`/sources/${id_source}/registry/size`,params),
     runSourceArtefactPlugin: (id_source:any,artefact_name:any) => api.get(`/sources/${id_source}/artefacts/${artefact_name}`),
+    // Force a fresh run: purge old results + re-dispatch (generic plugins
+    // and dedicated analyses alike) — POST /sources/{id}/relaunch/{type}
+    relaunchPlugin: (id_source:any,task_type:any) => api.post(`/sources/${id_source}/relaunch/${task_type}/`),
 }
 
 export const taskAPI = {

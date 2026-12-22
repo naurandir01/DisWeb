@@ -218,8 +218,28 @@ class SourceArtefact(BaseApiView):
 ALLOWED_RELAUNCH = {"hayabusa", "regf", "timeline", "timeline_fs"}
 
 
+def _validate_generic_plugin(src, plugin: str) -> Response | None:
+    """Guard for the GENERIC-plugin relaunch path: the plugin must actually
+    exist on the evidence (source.source_plugins as reported by Dissect).
+    Prevents arbitrary task_type strings from creating bogus Task rows or
+    purging the wrong Meili slice.
+    """
+    declared = src.source_plugins or []
+    names = {p.get("name") for p in declared if isinstance(p, dict)}
+    if plugin not in names:
+        return Response(
+            {"detail": f"Plugin '{plugin}' does not exist on this source."},
+            status=400,
+        )
+    return None
+
+
 class SourceTaskRelaunch(BaseApiView):
     """POST /sources/<id>/relaunch/<task_type>/ — force a fresh run.
+
+    Covers BOTH the dedicated analyses (hayabusa, regf, timeline,
+    timeline_fs) and generic Dissect plugins (validated against the
+    source's declared plugin list).
 
     The plain GET launch path short-circuits on an existing Task row
     (SUCCESS = inert), which is right for first runs but means outdated
@@ -236,14 +256,16 @@ class SourceTaskRelaunch(BaseApiView):
     permission_classes = BaseApiView.permission_classes + [IsAdminOrAnalyst]
 
     def post(self, request, id_source, task_type):
-        if task_type not in ALLOWED_RELAUNCH:
-            return self.bad_request(
-                f"'{task_type}' is not a relaunchable analysis "
-                f"(allowed: {', '.join(sorted(ALLOWED_RELAUNCH))})"
-            )
         src = get_source_or_404(self, id_source)
         if isinstance(src, Response):
             return src
+
+        if task_type not in ALLOWED_RELAUNCH:
+            # Generic Dissect plugin: allowed only if the source actually
+            # declares it (validated against the engine's plugin list).
+            err = _validate_generic_plugin(src, task_type)
+            if err is not None:
+                return err
 
         # Guard: never destroy data while a run for this type is in flight —
         in_flight = Task.objects.filter(
@@ -301,19 +323,30 @@ class SourceTaskRelaunch(BaseApiView):
                     task_type, id_source, exc_info=True,
                 )
 
-            # 4) re-dispatch the dedicated task (registry key == task_type).
+            # 4) re-dispatch: dedicated task (registry key == task_type) or
+            # the generic plugin runner for Dissect plugins.
             # Broker down → DON'T 500: the row is PENDING, the reconcile
             # sweep will re-enqueue it (that's what reconcile_tasks is for).
             from task.registry import get_task as _registered_task
-            celery_task = _registered_task(task_type)
+            if task_type in ALLOWED_RELAUNCH:
+                celery_task = _registered_task(task_type)
+                params = {
+                    "task_source": str(src.id_source),
+                    "task_case": str(case.id_case),
+                    "task_type": task_type,
+                    "task_status": "PENDING",
+                }
+            else:
+                celery_task = _registered_task("plugin")
+                params = {
+                    "task_source": str(src.id_source),
+                    "task_case": str(case.id_case),
+                    "task_type": task_type,
+                    "task_status": "PENDING",
+                    "params": [""],
+                }
             if celery_task is None:
                 return self.bad_request(f"No task registered for '{task_type}'")
-            params = {
-                "task_source": str(src.id_source),
-                "task_case": str(case.id_case),
-                "task_type": task_type,
-                "task_status": "PENDING",
-            }
             try:
                 celery_task.apply_async([params], task_id=str(task.id_task))
             except Exception:

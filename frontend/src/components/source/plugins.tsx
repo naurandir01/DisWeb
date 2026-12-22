@@ -109,7 +109,7 @@ export default function Plugins({payload, open, onClose}: DialogProps<any>){
                     visiblePlugins.map((plugin: any) => (
                         // FIX: missing key prop (React reconciliation warning +
                         // unstable identity on re-render)
-                        <Grid size={4} key={plugin.name}>
+                        <Grid size={{ xs: 12, sm: 6, md: 4 }} key={plugin.name}>
                             <Plugin source={source} plugin={plugin}
                                     onStatusChange={(s: string) => handleStatusChange(plugin.name, s)}/>
                         </Grid>

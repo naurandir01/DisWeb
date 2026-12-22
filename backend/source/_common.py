@@ -80,3 +80,8 @@ def meili_records_to_dicts(query):
 # Hard cap on the number of Meilisearch documents returned in a single
 # response (page size and "all results" style queries alike).
 MAX_MEILI_PAGE_SIZE = 1000
+
+# Task types served by DEDICATED Celery tasks (task/registry.py) as opposed
+# to generic Dissect plugins routed through source_plugin. Used by the
+# relaunch view to distinguish validation paths.
+DEDICATED_TASK_TYPES = {"hayabusa", "regf", "timeline", "timeline_fs"}
