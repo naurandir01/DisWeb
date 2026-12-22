@@ -25,7 +25,6 @@ SQLAlchemy==2.0.36
 sqlparse==0.5.3
 Werkzeug
 yara-python
-docutils
 meilisearch
 drf-yasg
 channels

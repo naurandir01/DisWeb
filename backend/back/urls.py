@@ -21,7 +21,8 @@ from django.conf import settings
 from rest_framework_simplejwt import views as jwt_views
 
 urlpatterns = [
-    path('admin/doc/', include('django.contrib.admindocs.urls')),
+    # SECURITY (#17): /admin/doc/ (admindocs) removed — internal API
+    # documentation must not be served in production.
     path('admin/', admin.site.urls),
     path("api/",include("case.urls")),
     path("api/",include("ioc.urls")),

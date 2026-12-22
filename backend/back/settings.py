@@ -92,7 +92,9 @@ INSTALLED_APPS = [
     'rest_framework',
     "rest_framework_simplejwt.token_blacklist",
     "rest_framework.authtoken",
-    'django.contrib.admindocs',
+    # SECURITY (#17): django.contrib.admindocs REMOVED from prod — it
+    # exposes internal docs (view/model docstrings = internal cartography)
+    # to any staff account. Not worth the surface in production.
     'back',
     'channels',
     
