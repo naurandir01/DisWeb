@@ -3,7 +3,7 @@ from rest_framework import status
 from rest_framework.response import Response
 
 from back.apibase import BaseApiView
-from back.roles import IsAdminRole
+from back.roles import IsAdminRole, IsAdminOrAnalyst
 from user.models import AuditLog, Profile, IntegritySetting
 from django.contrib.auth.models import User
 from django.db.models import Q
@@ -125,7 +125,14 @@ class UserManagementView(BaseApiView):
         }
 
     def get(self, request):
-        return Response([self._serialize(u) for u in User.objects.all()])
+        # PERF: one query with joins instead of 1 + 2N (profile + groups per
+        # user were fetched lazily inside _serialize for every row).
+        users = (
+            User.objects.all()
+            .select_related("profile")
+            .prefetch_related("groups")
+        )
+        return Response([self._serialize(u) for u in users])
 
     def post(self, request):
         username = (request.data.get("username") or "").strip()
@@ -250,7 +257,9 @@ class GroupListView(BaseApiView):
                 "name": g.name,
                 "members": sorted(u.username for u in g.user_set.all()),
             }
-            for g in Group.objects.all().order_by("name")
+            # PERF: prefetch all memberships in one query instead of one
+            # user_set query per group.
+            for g in Group.objects.all().prefetch_related("user_set").order_by("name")
         ])
 
     def post(self, request):
@@ -335,7 +344,9 @@ class AuditLogView(BaseApiView):
                 "target": entry.target,
                 "detail": entry.detail,
             }
-            for entry in qs[:limit]
+            # PERF/UX: newest first — previously unordered (PG heap order),
+            # the audit grid would shuffle between reloads.
+            for entry in qs.order_by("-timestamp")[:limit]
         ])
 
 
@@ -391,7 +402,10 @@ class SourceIntegrityCheckView(BaseApiView):
 
     Runs the SAME core check as the periodic dispatcher (synchronous:
     hashing can take minutes on large images — intended for on-demand use).
+    ADMIN/ANALYST only: a synchronous multi-minute hash is cheap to abuse
+    as a DoS by repeated triggering (blocking a worker each time).
     """
+    permission_classes = BaseApiView.permission_classes + [IsAdminOrAnalyst]
 
     def get(self, request, id_source):
         from source.models import Source

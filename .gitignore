@@ -14,8 +14,7 @@ front/.next/
 *.tar.gz
 *.7z
 back/app/test.py
-*/test.py
-*/backend/logs
+*/test.py*/backend/logs
 logs/*
 external/yara
 frontend/node_modules/*
@@ -23,3 +22,11 @@ frontend/node_modules/*
 backend/source/__pycache__/dissect_engine.cpython-311.pyc
 backend/source/tests.py
 meili_data/
+
+# local secrets — see .env.example
+.env
+
+# IDE
+.lumo/
+.zed/
+.idea/

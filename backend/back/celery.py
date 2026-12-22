@@ -17,6 +17,13 @@ app.conf.beat_schedule = {
         "task": "task.integrity_tasks.integrity_dispatcher",
         "schedule": 15 * 60,  # seconds
     },
+    # RELIABILITY: close out orphaned tasks (worker crashed between
+    # delivery and completion — their callbacks never ran). Runs hourly;
+    # reconcile_tasks sweeps rows older than its own default (60 min).
+    "reconcile-orphaned-tasks": {
+        "task": "back.tasks.reconcile_tasks",
+        "schedule": 60 * 60,
+    },
 }
 app.autodiscover_tasks()
 

@@ -26,6 +26,7 @@ down:
 test:
 	docker run --rm --entrypoint python -v "$$(pwd)/backend":/backend -w /backend \
 		-e DJANGO_SECRET_KEY=DEV_SECRET -e DJANGO_SETTINGS_MODULE=back.settings \
+		-e DJANGO_TESTS_RUNNING=1 \
 		disweb_backend:v1.3.0 -m django test tests --verbosity 1
 
 .PHONY: help
@@ -34,7 +35,7 @@ help:
 	@echo "  all         - Build and start the project"
 	@echo "  build       - Build the project"
 	@echo "  build-back  - Build the backend"
-	@echo "  build-front  - Build the frontend"
+	@echo "  build-front - Build the frontend"
 	@echo "  up          - Start the project"
 	@echo "  down        - Stop the project"
 	@echo "  test        - Run the backend test suite (docker, SQLite)"

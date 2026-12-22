@@ -1,0 +1,14 @@
+node_modules
+dist
+.git
+.gitignore
+README.md
+Dockerfile
+.dockerignore
+docker-compose*.yml
+*.log
+npm-debug.log*
+.DS_Store
+.vscode
+.idea
+tsconfig.tsbuildinfo

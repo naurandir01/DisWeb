@@ -14,7 +14,20 @@ class IocsView(BaseApiView):
     permission_classes = BaseApiView.permission_classes + [IsAdminOrAnalyst]
 
     def get(self, request):
-        return Response(list(IOC.objects.all().values()))
+        # PERF: bounded listing (same rationale as the artefact list); the
+        # IOC table grows with every import.
+        try:
+            offset = max(0, int(request.query_params.get("offset", "0")))
+            limit = min(max(1, int(request.query_params.get("limit", "200"))), 1000)
+        except ValueError:
+            return self.bad_request("offset/limit must be integers")
+        rows = IOC.objects.all().order_by("id_ioc")[offset : offset + limit].values()
+        return Response({
+            "total": IOC.objects.count(),
+            "offset": offset,
+            "limit": limit,
+            "rows": list(rows),
+        })
 
     def post(self, request):
         try:

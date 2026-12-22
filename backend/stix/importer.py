@@ -195,18 +195,59 @@ def import_bundle(raw_bundle: dict, *, case: Case, source: Source) -> ImportRepo
         deduped.append((ioctype_value, value))
 
     # ---- Pass 3: create missing IOC types, then the IoCs atomically -------
+    # Bulk strategy: up to 50k rows. Per-row get_or_create cost 2 queries per
+    # IOC (~100k statements inside one transaction); the bulk path costs a
+    # handful of statements: one IN fetch of known values, one bulk_create of
+    # missing IOC types, one bulk_create(ignore_conflicts) of IoCs backed by
+    # the uniq_ioc_case_src_type_value constraint. Dup counting relies on
+    # the in-bundle dedupe + the DB constraint absorbing re-imports.
     with transaction.atomic():
-        for ioctype_value, value in deduped:
-            ioctype = _get_or_create_ioctype(ioctype_value)
-            _ioc, created = IOC.objects.get_or_create(
-                ioc_type=ioctype,
+        # 1) IOCTypes: create missing types in one statement
+        type_values = {t for t, _ in deduped}
+        existing_types = set(
+            IOCType.objects.filter(ioctype_value__in=type_values)
+            .values_list("ioctype_value", flat=True)
+        )
+        missing_types = type_values - existing_types
+        if missing_types:
+            IOCType.objects.bulk_create(
+                IOCType(
+                    ioctype_value=t,
+                    ioctype_description=f"Auto-created by STIX import ({t})",
+                )
+                for t in missing_types
+            )
+        type_map = dict(
+            IOCType.objects.filter(ioctype_value__in=type_values)
+            .values_list("ioctype_value", "id_ioctype")
+        )
+
+        # 2) IoCs: skip values already stored for this (case, source, type),
+        #    then insert the rest in batches, ignoring races/constraint hits.
+        existing_keys = set(
+            IOC.objects.filter(
+                ioc_case=case,
+                ioc_src=source,
+                ioc_value__in={v for _, v in deduped},
+            ).values_list("ioc_type_id", "ioc_value")
+        )  # {(ioc_type_id, ioc_value)}
+
+        new_iocs = [
+            IOC(
+                ioc_type_id=type_map[ioctype_value],
                 ioc_src=source,
                 ioc_case=case,
                 ioc_value=value,
             )
-            if created:
-                report.created += 1
-            else:
-                report.duplicates += 1
+            for ioctype_value, value in deduped
+            if (type_map[ioctype_value], value) not in existing_keys
+        ]
+        report.duplicates += len(deduped) - len(new_iocs)
+        # batch_size keeps parameter counts far below PG's 65535 bound
+        for i in range(0, len(new_iocs), 5_000):
+            IOC.objects.bulk_create(
+                new_iocs[i : i + 5_000], batch_size=5_000, ignore_conflicts=True
+            )
+        report.created = len(new_iocs)
 
     return report

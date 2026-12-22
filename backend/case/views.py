@@ -11,7 +11,8 @@ from rest_framework.response import Response
 from back.apibase import BaseApiView
 from back.filters import apply_grid_filters
 from back.roles import IsAdminRole
-from back.meilisearch_engine import MeiliSearchClient, query_documents
+from back.meilisearch_engine import MeiliSearchClient, query_documents, get_index, index_uid
+from back.meili_bulk import BASE_SORTABLE_ATTRIBUTES
 from back.settings import CASE_DIRECTORY
 from user.models import AuditLog, audit_from_request
 from .models import Case
@@ -35,7 +36,23 @@ class CasesViews(BaseApiView):
         return Response(CaseSerializer(cases, many=True).data)
 
     def post(self, request):
-        case = Case(case_name=request.POST["case_name"])
+        case_name = (request.POST.get("case_name") or "").strip()
+        # SECURITY: case_name is joined into filesystem paths
+        # (CASE_DIRECTORY/<case_name> in CaseSourceNotLink) and into Meili
+        # index names ("<case_name>_artefacts"). Reject separators, traversal
+        # and control characters outright instead of escaping later.
+        if (
+            not case_name
+            or "/" in case_name
+            or "\\" in case_name
+            or ".." in case_name
+            or any(c in case_name for c in "\x00\r\n\t")
+        ):
+            return self.bad_request(
+                "Invalid case name: separators, '..' and control characters "
+                "are not allowed"
+            )
+        case = Case(case_name=case_name)
         case.save()
         audit_from_request(
             AuditLog.Action.CASE_CREATE, request,
@@ -43,11 +60,15 @@ class CasesViews(BaseApiView):
             detail={"name": case.case_name},
         )
         meili_client = MeiliSearchClient.client
-        meili_client.create_index(case.case_name + "_artefacts", {"primaryKey": "id"})
-        artefacts_index = meili_client.index(case.case_name + "_artefacts")
+        # ARCH (single source of truth): index name built ONLY by index_uid
+        uid = index_uid(case)
+        meili_client.create_index(uid, {"primaryKey": "id"})
+        artefacts_index = meili_client.index(uid)
         artefacts_index.update_settings({
-            # "*" makes every field sortable — dynamic plugin schemas need it
-            "sortableAttributes": ["*"],
+            # FIX (sortable "*"): Meilisearch does not support "*" in
+            # sortableAttributes — use the explicit base list; the indexing
+            # tasks grow it with each plugin's fields (update_sortable_attributes).
+            "sortableAttributes": BASE_SORTABLE_ATTRIBUTES,
             "filterableAttributes": [
                 "*",
                 {
@@ -89,10 +110,21 @@ class CaseView(BaseApiView):
         # StixExport snapshots also PROTECT the case: an exported bundle is
         # a record of what left the platform and must stay verifiable.
         blockers = {}
-        blockers["sources"] = Source.objects.filter(source_case=case).count()
+        # PERF: three sequential COUNT queries collapsed into one aggregate
+        # round-trip (this view runs before every destructive action).
+        # DISTINCT counts because Source JOINS fan out child rows.
+        counts = (
+            Source.objects.filter(source_case=case)
+            .aggregate(
+                sources=Count("id_source"),
+                timelines=Count("timeline", distinct=True),
+                artefacts=Count("artefact", distinct=True),
+            )
+        )
+        blockers["sources"] = counts["sources"]
+        blockers["timeline events"] = counts["timelines"]
+        blockers["artefacts"] = counts["artefacts"]
         blockers["iocs"] = IOC.objects.filter(ioc_case=case).count()
-        blockers["timeline events"] = Timeline.objects.filter(timeline_case=case).count()
-        blockers["artefacts"] = Artefact.objects.filter(artefact_case=case).count()
         blockers["registry keys"] = Registry.objects.filter(reg_source__source_case=case).count()
         blockers["STIX exports"] = StixExport.objects.filter(export_case=case).count()
         if any(blockers.values()):
@@ -115,19 +147,19 @@ class CaseView(BaseApiView):
             detail={"name": case.case_name},
         )
         meili_client = MeiliSearchClient.client
-        index_uid = case.case_name + "_artefacts"
+        index_uid_ = index_uid(case)
         try:
             case.delete()
             # Only now is the evidence irreversibly gone — remove the
             # search index. Best-effort BUT verified and logged: a silent
             # failure leaves an orphan index full of deleted evidence.
             try:
-                meili_client.delete_index(index_uid)
+                meili_client.delete_index(index_uid_)
             except Exception:
                 import logging
                 logging.getLogger(__name__).exception(
                     "Meilisearch: failed to delete index '%s' after case "
-                    "deletion (orphan index remains)", index_uid,
+                    "deletion (orphan index remains)", index_uid_,
                 )
         except ProtectedError:
             return Response(
@@ -166,14 +198,14 @@ class CaseIndexSettingsView(BaseApiView):
         except (Case.DoesNotExist, ValueError):
             return self.not_found()
         meili_client = MeiliSearchClient.client
-        artefacts_index = meili_client.index(case.case_name + "_artefacts")
+        artefacts_index = get_index(case)
         stats = artefacts_index.get_stats()
         try:
             settings = artefacts_index.get_settings()
         except Exception:
             settings = {}
         return Response({
-            "index_uid": case.case_name + "_artefacts",
+            "index_uid": index_uid(case),
             "stats": {
                 "numberOfDocuments": stats.number_of_documents,
                 "isIndexing": stats.is_indexing,
@@ -190,6 +222,13 @@ class CaseSourceNotLink(BaseApiView):
         except IndexError:
             return self.not_found()
         case_path = CASE_DIRECTORY + "/" + case["case_name"]
+        # DEFENSE IN DEPTH: even with names sanitized at creation, resolve and
+        # confine — a case_name imported/edited by another path must never be
+        # able to escape CASE_DIRECTORY via ../ or symlinks.
+        real_case_path = os.path.realpath(case_path)
+        if not real_case_path.startswith(os.path.realpath(CASE_DIRECTORY) + os.sep):
+            return self.bad_request("Case directory is outside the evidence volume")
+        case_path = real_case_path
         list_file = []
         for dir in os.listdir(case_path):
             if os.path.isdir(case_path + "/" + dir):
@@ -429,9 +468,7 @@ class CaseTimelineView(BaseApiView):
         limit = request.query_params.get("limit", "100")
         sort = request.query_params.get("sort", "")
 
-        meili_client = MeiliSearchClient.client
-
-        index = meili_client.index(case.case_name + "_artefacts")
+        index = get_index(case)
 
         params = { "filter": filter_param, "offset": int(offset), "limit": int(limit) }
         if sort:
@@ -444,3 +481,176 @@ class CaseTimelineView(BaseApiView):
             "total": query.total,
             "hits": [vars(res) for res in query.results],
         })
+
+
+# Feature (timeline aggregation): the drill-down chart used to be fed by the
+# SQL Timeline table, which nothing populated (the dead source_timeline
+# path), so it permanently showed "No timeline data". The events themselves
+# live in Meilisearch (<case>_artefacts, documents carrying a `ts` field),
+# so the aggregation runs THERE — same response contract ({ts, count}),
+# same drill-down prefixes ('2024', '2024-03', '2024-03-15', ...T09,
+# ...T09:05), but over the real indexed events (A/B/C/M filesystem stamps,
+# regf, and every artefact emitting a normalized ts).
+def _meili_ts_agg(case, filter_parts):
+    """Aggregate Meilisearch docs carrying `ts` into {ts: prefix-ish buckets}.
+
+    Meilisearch cannot GROUP BY a date part, so we approximate the drill-down
+    with facet-like range filters: for each candidate bucket of the requested
+    granularity, issue a count query restricted to [bucket_start, next_bucket).
+    Buckets are derived from the min/max ts in the filtered set.
+    Returns [{ts, count}] sorted by ts, same shape as the SQL Timeline view.
+    """
+    index = get_index(case)
+    flt = " AND ".join(f"({p})" for p in filter_parts if p)
+
+    from datetime import datetime, timedelta
+
+    # 1. Bounds of the data (ts is an RFC3339/ISO string; comparison filters
+    #    are enabled by the canonical settings).
+    lo = index.search("", {"filter": flt, "limit": 1, "sort": ["ts:asc"],
+                           "attributesToRetrieve": ["ts"]})
+    hi = index.search("", {"filter": flt, "limit": 1, "sort": ["ts:desc"],
+                           "attributesToRetrieve": ["ts"]})
+    lo_hits = lo.get("hits") if isinstance(lo, dict) else getattr(lo, "hits", [])
+    hi_hits = hi.get("hits") if isinstance(hi, dict) else getattr(hi, "hits", [])
+    if not lo_hits or not hi_hits:
+        return []
+    lo_ts = (lo_hits[0] or {}).get("ts", "")
+    hi_ts = (hi_hits[0] or {}).get("ts", "")
+
+    def parse(ts):
+        ts = str(ts).replace("Z", "+00:00")
+        try:
+            return datetime.fromisoformat(ts)
+        except ValueError:
+            try:
+                return datetime.fromisoformat(ts.split(".")[0])
+            except ValueError:
+                return None
+
+    lo_dt, hi_dt = parse(lo_ts), parse(hi_ts)
+    # Skip garbage bounds (ts=0, unparsable): if the min bound is not a real
+    # date (indexed legacy docs carry ts:0), re-query for the first PARSABLE
+    # timestamp instead of returning nothing.
+    if lo_dt is None:
+        page = index.search("", {"filter": flt, "limit": 100,
+                                 "sort": ["ts:asc"], "attributesToRetrieve": ["ts"]})
+        hits = page.get("hits") if isinstance(page, dict) else getattr(page, "hits", [])
+        for h in hits:
+            lo_dt = parse((h or {}).get("ts", ""))
+            if lo_dt is not None:
+                break
+    if lo_dt is None or hi_dt is None:
+        return []
+
+    # 2. Granularity: pick the bucket unit so the chart stays readable.
+    span = (hi_dt - lo_dt).total_seconds()
+    if span <= 0:
+        # All events share the same instant — single bucket, second precision.
+        return [{"ts": lo_dt.strftime("%Y-%m-%dT%H:%M:%S"), "count": None}]
+    if span < 60 * 60 * 24:            # < 1 day -> hourly buckets
+        step, fmt = timedelta(hours=1), "%Y-%m-%dT%H"
+    elif span < 60 * 60 * 24 * 62:     # < ~2 months -> daily buckets
+        step, fmt = timedelta(days=1), "%Y-%m-%d"
+    elif span < 60 * 60 * 24 * 365 * 3:  # < ~3 years -> monthly buckets
+        step, fmt = "month", "%Y-%m"
+    else:                               # otherwise -> yearly buckets
+        step, fmt = "year", "%Y"
+
+    def next_bucket(cur, step):
+        if step == "month":
+            if cur.month == 12:
+                return cur.replace(year=cur.year + 1, month=1)
+            return cur.replace(month=cur.month + 1)
+        if step == "year":
+            return cur.replace(year=cur.year + 1)
+        return cur + step
+
+    def start_of_bucket(dt, step):
+        if step == "month":
+            return dt.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        if step == "year":
+            return dt.replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
+        if step == timedelta(days=1):
+            return dt.replace(hour=0, minute=0, second=0, microsecond=0)
+        if step == timedelta(hours=1):
+            return dt.replace(minute=0, second=0, microsecond=0)
+        return dt.replace(second=0, microsecond=0)
+
+    # 3. Count per bucket. Guard the bucket count (charts don't render
+    #    thousands of bars): if the chosen unit produces too many buckets,
+    #    coarsen it.
+    MAX_BUCKETS = 120
+    while True:
+        buckets = []
+        cur = start_of_bucket(lo_dt, step)
+        while cur <= hi_dt and len(buckets) < MAX_BUCKETS * 4:
+            buckets.append(cur)
+            cur = next_bucket(cur, step)
+        if len(buckets) <= MAX_BUCKETS or step == "year":
+            break
+        step = {timedelta(hours=1): timedelta(days=1),
+                timedelta(days=1): "month",
+                "month": "year"}[step]
+
+    events = []
+    for b in buckets:
+        b_end = next_bucket(b, step)
+        bucket_filter = f'{flt} AND ts >= "{b.isoformat()}" AND ts < "{b_end.isoformat()}"' if flt \
+            else f'ts >= "{b.isoformat()}" AND ts < "{b_end.isoformat()}"'
+        res = index.search("", {"filter": bucket_filter, "limit": 0})
+        count = res.get("estimatedTotalHits", 0) if isinstance(res, dict) else getattr(res, "estimatedTotalHits", 0)
+        if count:
+            events.append({"ts": b.strftime(fmt), "count": count})
+    return events
+
+
+class CaseTimelineAggView(BaseApiView):
+    """New drill-down chart endpoint backed by Meilisearch aggregation.
+
+    GET /cases/<id>/timeline/timestampagg/[<period>]
+    Optional ?source=<uuid> restricts to one evidence source.
+    Responds [{ts, count}] — same contract the chart already consumes.
+    """
+    def get(self, request, id_case, timestamp=None):
+        try:
+            case = Case.objects.get(id_case=id_case)
+        except (Case.DoesNotExist, ValueError):
+            return self.not_found()
+
+        filter_parts = [f"case = '{case.id_case}'", "ts EXISTS"]
+        source = request.query_params.get("source", "")
+        if source:
+            # Whitelist-check the uuid to keep the filter expression safe
+            try:
+                import uuid as uuid_mod
+                uuid_mod.UUID(source)
+            except ValueError:
+                return self.bad_request("invalid source filter")
+            filter_parts.append(f"source = '{source}'")
+
+        period = timestamp or ""
+        # Drill-down prefix: restrict to buckets sharing this prefix
+        m = re.match(r"^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?(?:T(\d{2}))?(?::(\d{2}))?$", period)
+        if m:
+            y, mo, d, h, mi = m.groups()
+            lo = f"{y}-{mo or '01'}-{d or '01'}T{h or '00'}:{mi or '00'}:00"
+            # end = inclusive next unit (year/month/day/hour/minute)
+            if mi:
+                import datetime as dt_mod
+                b = dt_mod.datetime.fromisoformat(lo.replace("Z", "+00:00"))
+                b_end = b + dt_mod.timedelta(minutes=1)
+            elif h:
+                b_end = lo[:13] + "T%02d:00:00" % (int(h) + 1)
+            elif d:
+                import datetime as dt_mod
+                b = dt_mod.datetime(int(y), int(mo), int(d))
+                b_end = b + dt_mod.timedelta(days=1)
+            elif mo:
+                b_end = f"{y}-{int(mo) + 1:02d}-01T00:00:00" if int(mo) < 12 else f"{int(y) + 1}-01-01T00:00:00"
+            else:
+                b_end = f"{int(y) + 1}-01-01T00:00:00"
+            filter_parts.append(f'ts >= "{lo}"')
+            filter_parts.append(f'ts < "{b_end}"')
+
+        return Response(_meili_ts_agg(case, filter_parts))

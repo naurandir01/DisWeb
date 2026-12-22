@@ -67,6 +67,15 @@ def _wait_for_task(client, task, timeout_s: float = 15.0):
     return False
 
 
+def index_uid(case) -> str:
+    """Canonical uid of a case's artefacts index: '<case_name>_artefacts'.
+
+    The SINGLE source of truth for building the name — every reader/writer
+    (views, tasks, management command) must go through index_uid/get_index.
+    """
+    return (case if isinstance(case, str) else case.case_name) + "_artefacts"
+
+
 def get_index(case: "Case"):
     """Resolve the canonical artefacts index of a case.
 
@@ -76,8 +85,7 @@ def get_index(case: "Case"):
 
     Accepts a Case instance (preferred) or an index uid string (legacy).
     """
-    uid = case if isinstance(case, str) else case.case_name + "_artefacts"
-    return MeiliSearchClient.client.index(uid)
+    return MeiliSearchClient.client.index(index_uid(case))
 
 
 def query_documents(case, params: dict):
@@ -95,7 +103,28 @@ def query_documents(case, params: dict):
             "filterable) — pushing canonical settings and retrying once",
             index.uid,
         )
-        task = index.update_settings(CANONICAL_INDEX_SETTINGS)
+        # CONCURRENCY FIX: the bare canonical write used to RESET
+        # sortableAttributes to the base list, wiping fields grown by
+        # concurrent indexing runs. Merge with the current list instead
+        # (under the same cross-process lock as the growth path) so this
+        # repair can only ever ADD attributes, never remove them.
+        from back.meili_bulk import _index_settings_lock, BASE_SORTABLE_ATTRIBUTES
+        with _index_settings_lock(index.uid):
+            try:
+                current_sortable = index.get_settings().get("sortableAttributes", [])
+            except Exception:
+                current_sortable = []
+            merged = sorted(
+                {f for f in (set(current_sortable) | set(BASE_SORTABLE_ATTRIBUTES)) if f != "*"}
+            )
+            settings = dict(CANONICAL_INDEX_SETTINGS)
+            settings["sortableAttributes"] = merged
+            task = index.update_settings(settings)
+        # Wait INSIDE the lock: settings updates are async engine tasks —
+        # releasing early lets the next writer read a stale list and erase
+        # ours (queue-dispatch race).
+        from back.meili_bulk import _wait_settings_task
+        _wait_settings_task(task)
         if not _wait_for_task(MeiliSearchClient.client, task):
             raise
         return index.get_documents(params)

@@ -4,60 +4,35 @@ import logging
 from rest_framework.response import Response
 
 from back.apibase import BaseApiView
-from .models import Artefact, Timeline, Registry
+from .models import Artefact
+from .services import add_artefact, add_registry, add_timeline  # ARCH: re-export (workers import from here)
 
 logger = logging.getLogger(__name__)
 
 
 class ArtefactsView(BaseApiView):
     def get(self, request):  # FIX (bug #9): was missing `self` -> systematic 500
-        return Response(list(Artefact.objects.all().values()))
-
-
-def add_artefact(params):
-    artefact = Artefact(
-        artefact_type=params["artefact_type"],
-        artefact_case=params["artefact_case"],
-        artefact_src=params["artefact_src"],
-        artefact_values=params["artefact_values"],
-    )
-    try:
-        artefact.save()
-    except Exception:
-        logger.exception("Error saving artefact type: %s", artefact.artefact_type)
-        raise  # do not swallow: Celery must mark the task as FAILED
-
-
-def add_registry(params):
-    registry = Registry(
-        reg_source=params["reg_source"],
-        reg_key=params["reg_key"],
-        reg_value=params["reg_value"],
-        reg_parent=params["reg_parent"],
-        reg_ts=params["reg_ts"],
-        reg_path=params["reg_path"],
-    )
-    try:
-        registry.save()
-    except Exception:
-        # FIX: was silently swallowing the error (`return True`) —
-        # errors must be visible so Celery marks the task as FAILED.
-        logger.exception("Error saving registry key: %s", params.get("reg_key"))
-        raise
-
-
-def add_timeline(params):
-    timeline = Timeline(
-        timeline_src=params["timeline_src"],
-        timeline_ts=params["timeline_ts"],
-        timeline_value=params["timeline_value"],
-        timeline_type=params["timeline_type"],
-        timeline_case=params["timeline_case"],
-    )
-    try:
-        timeline.save()
-    except Exception:
-        logger.exception(
-            "Error saving timeline value: %s", params.get("timeline_value")
+        # PERF: bounded listing — Artefact rows carry JSON blobs and the
+        # table grows to tens of thousands of rows; an unbounded dump was
+        # megabytes of JSON per request. Offset pagination on the id.
+        try:
+            offset = max(0, int(request.query_params.get("offset", "0")))
+            limit = min(max(1, int(request.query_params.get("limit", "200"))), 1000)
+        except ValueError:
+            return self.bad_request("offset/limit must be integers")
+        rows = (
+            Artefact.objects.all()
+            .order_by("id")
+            [offset : offset + limit]
+            .values()
         )
-        raise
+        return Response({
+            "total": Artefact.objects.count(),
+            "offset": offset,
+            "limit": limit,
+            "rows": list(rows),
+        })
+
+# ARCH: add_artefact/add_registry/add_timeline moved to services.py;
+# re-imported above so the workers' existing imports keep working. New code
+# must import from artefact.services directly.

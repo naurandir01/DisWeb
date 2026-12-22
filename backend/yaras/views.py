@@ -33,7 +33,23 @@ class YaraRulesView(BaseApiView):
     permission_classes = BaseApiView.permission_classes + [IsAdminOrAnalyst]
 
     def get(self, request):
-        return Response(list(YaraRule.objects.all().values()))
+        # PERF: rules catalog is modest but growing; same bounded pattern.
+        try:
+            offset = max(0, int(request.query_params.get("offset", "0")))
+            limit = min(max(1, int(request.query_params.get("limit", "200"))), 1000)
+        except ValueError:
+            return self.bad_request("offset/limit must be integers")
+        rows = (
+            YaraRule.objects.all()
+            .order_by("id_yararule")[offset : offset + limit]
+            .values()
+        )
+        return Response({
+            "total": YaraRule.objects.count(),
+            "offset": offset,
+            "limit": limit,
+            "rows": list(rows),
+        })
 
     def post(self, request):
         name = validate_yara_name(request.POST.get("yararule_name", ""))

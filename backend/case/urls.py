@@ -20,5 +20,8 @@ urlpatterns = [
     path("cases/<uuid:id_case>/timeline/size",views.CaseTimelineSize.as_view(),name='get_case_artefacts'),
     path("cases/<uuid:id_case>/timeline/timestamp/",csrf_exempt(views.CaseTimelineCountView.as_view()),name='get_case_timeline_timestamp'),
     path("cases/<uuid:id_case>/timeline/timestamp/<timestamp>",views.CaseTimelineCountView.as_view(),name='get_case_timeline_timestamp'),
-    path("cases/<uuid:id_case>/timelinemeilisearch/",views.CaseTimelineView.as_view(),name="get_case_timeline_meilisearch")
+    path("cases/<uuid:id_case>/timelinemeilisearch/",views.CaseTimelineView.as_view(),name="get_case_timeline_meilisearch"),
+    # Feature (timeline aggregation): drill-down chart backed by Meilisearch
+    path("cases/<uuid:id_case>/timeline/timestampagg/",csrf_exempt(views.CaseTimelineAggView.as_view()),name='get_case_timeline_timestamp_agg'),
+    path("cases/<uuid:id_case>/timeline/timestampagg/<timestamp>",csrf_exempt(views.CaseTimelineAggView.as_view()),name='get_case_timeline_timestamp_agg'),
 ]

@@ -1,30 +1,31 @@
-from django.shortcuts import render
+# backend/task/views.py
+"""Task status API.
+
+The task-status endpoints used to live here as `TemplateView` subclasses
+(wrong base class — plain Django views escape every DRF permission class,
+so they would have served all task rows to ANYONE had they been routed;
+they were in fact unrouted dead code). The live status API is
+`source.views.SourceTasks/SourceTask`; this module keeps a safe, properly
+routed equivalent under /api/tasks/ for first-class task monitoring.
+"""
+from rest_framework.response import Response
+
+from back.apibase import BaseApiView
 from .models import Task
-from django.views.generic import TemplateView
-from django.http import HttpResponse,JsonResponse,FileResponse
-# Create your views here.
 
-def create_task(params):
-    task = Task(
-        id_task=params['task_id'],  
-        task_source=params['task_source'],
-        task_case=params['task_case'],
-        task_type=params['task_type'],
-        task_status=params['task_status']
-    )
-    return task
 
-class TasksView(TemplateView):
-    def get(self,request):
-        """Retrieve all tasks."""
-        tasks = Task.objects.all()
-        return JsonResponse(list(tasks),safe=False)
+class TasksView(BaseApiView):
+    def get(self, request):
+        """List recent tasks (bounded, not a full-table dump)."""
+        limit = min(max(int(request.query_params.get("limit", "100")), 1), 500)
+        tasks = Task.objects.all().order_by("-create")[:limit]
+        return Response([t.to_dict() for t in tasks])
 
-class TaskView(TemplateView):
-    def get(self,request,id_task):
-        """Retrieve a specific task by its ID."""
+
+class TaskView(BaseApiView):
+    def get(self, request, id_task):
         try:
             task = Task.objects.get(id_task=id_task)
-            return JsonResponse(task.to_dict(),safe=False)
-        except Task.DoesNotExist:
-            return JsonResponse({'error': 'Task not found'}, status=404)
+        except (Task.DoesNotExist, ValueError):
+            return self.not_found()
+        return Response(task.to_dict())

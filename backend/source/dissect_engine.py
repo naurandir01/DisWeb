@@ -218,14 +218,16 @@ class DissectEngine:
                     record_js[key.replace('_','')]=str(value)
             else:
                 record_js[key.replace('_','')]="None_"
-        record_js['id']=str(uuid.uuid4())
+        # NOTE: no placeholder id here anymore. The task layer stamps a
+        # content-derived stable id (_stable_doc_id) BEFORE pushing to
+        # Meilisearch — a uuid4 here made every redelivery insert a
+        # duplicate document. (Was set twice, identically, below.)
         if case is not None:
             record_js['case']=str(case)
         if source is not None:
             record_js['source']=str(source)
         if plugin is not None:
             record_js['plugin']=plugin
-        record_js['id']=str(uuid.uuid4())
         return record_js
 
     def get_directory_content(self,path:str,case:str=None,source:str=None,with_hashes:bool=True)->list:
@@ -387,10 +389,10 @@ class DissectEngine:
         """
         fs = self.target.fs
 
-        try:
-            return fs.get(file_path).open()
-        except Exception as e:
-            return e
+        # ARCH: raising instead of RETURNING an exception as a value —
+        # callers treated the error object as a file-like handle downstream
+        # (obscure AttributeErrors far from the cause).
+        return fs.get(file_path).open()
 
     def get_file_no_open(self,file_path:str):
         """
@@ -403,10 +405,8 @@ class DissectEngine:
         """
         fs = self.target.fs
 
-        try:
-            return fs.get(file_path)
-        except Exception as e:
-            return e
+        # ARCH: raising instead of RETURNING an exception as a value
+        return fs.get(file_path)
 
     def get_volumes(self)->list:
         """
@@ -495,6 +495,20 @@ class DissectEngine:
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
+    # PERF FIX (registry clicks): RegistryPlugin.load_user_hives() re-parses
+    # every hive FROM THE IMAGE on each call — the old code paid that cost on
+    # BOTH /registry/keys/ and /registry/values/, i.e. on every tree expand
+    # and every key click. The plugin object is now cached per target id and
+    # reused; hives only load once per worker process (or per target reopen).
+    def _registry(self):
+        cached = getattr(self.target, '_disweb_registry_plugin', None)
+        if cached is not None:
+            return cached
+        reg = RegistryPlugin(self.target)
+        reg.load_user_hives()
+        self.target._disweb_registry_plugin = reg
+        return reg
+
     def get_registry_subkeys(self,path:str)->list:
         """
         Retrieves the subkeys of a specified registry path.
@@ -503,8 +517,7 @@ class DissectEngine:
         Returns:
             list: A list of dictionaries containing subkey paths.
         """
-        reg = RegistryPlugin(self.target)
-        reg.load_user_hives()
+        reg = self._registry()
         root = reg.root()
         key = root.get(path)
         subkeys_list = []
@@ -525,8 +538,7 @@ class DissectEngine:
         Returns:
             list: A list of dictionaries containing value names, types, ts, and value.
         """
-        reg = RegistryPlugin(self.target)
-        reg.load_user_hives()
+        reg = self._registry()
         root = reg.root()
         key = root.get(path)
         values_list = []

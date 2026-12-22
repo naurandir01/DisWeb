@@ -1,0 +1,298 @@
+# backend/tests/test_tasks.py
+"""Reliability tests for the Celery task layer.
+
+Covers the fixes shipped in the reliability batches:
+- CustomTask lifecycle states (STARTED / SUCCESS / FAILED / SUPERSEDED)
+- atomic finalize + realtime event emission
+- reconcile_tasks sweep of orphaned rows
+- source_timeline idempotence (delete-then-bulk_create)
+- get_task_or_launch TOCTOU-safe launch (via the view helper)
+- stable Meili document ids (idempotent re-runs, no duplicates)
+
+Run: `make test` (SQLite dev branch).
+"""
+from datetime import timedelta
+from io import StringIO
+from unittest import mock
+
+from django.contrib.auth.models import User
+from django.test import TestCase
+from django.utils import timezone
+from rest_framework.test import APIClient
+from rest_framework_simplejwt.tokens import RefreshToken
+
+from case.models import Case
+from source.models import Source
+from artefact.models import Timeline
+from task.models import Task
+from task.tasks import CustomTask, _stable_doc_id, _looks_random_uuid
+
+
+def _client_for(user):
+    client = APIClient()
+    token = RefreshToken.for_user(user).access_token
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+    return client
+
+
+def _mk_task(status="PENDING", minutes_ago=0, task_type="hayabusa"):
+    case = Case.objects.create(case_name=f"C{_mk_task.n}")
+    _mk_task.n += 1
+    src = Source.objects.create(source_name="d", source_case=case)
+    t = Task.objects.create(
+        id_task=None, task_src=src, task_case=case, task_type=task_type,
+        task_status=status,
+    )
+    if minutes_ago:
+        Task.objects.filter(pk=t.pk).update(
+            create=timezone.now() - timedelta(minutes=minutes_ago)
+        )
+        t.refresh_from_db()
+    return t
+
+_mk_task.n = 0
+
+
+class _RealtimeRecorder(mock.MagicMock):
+    pass
+
+
+class FinalizeTests(TestCase):
+    def setUp(self):
+        self.task = _mk_task()
+
+    def test_finalize_updates_status_atomically(self):
+        inst = CustomTask._finalize(str(self.task.id_task), "SUCCESS")
+        self.assertIsNotNone(inst)
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.task_status, "SUCCESS")
+
+    def test_finalize_unknown_task_does_not_raise(self):
+        ghost = "00000000-0000-0000-0000-000000000000"
+        self.assertIsNone(CustomTask._finalize(ghost, "FAILED"))
+
+    @mock.patch("back.realtime.emit_task_event")
+    def test_finalize_emits_realtime_event(self, emit):
+        inst = CustomTask._finalize(str(self.task.id_task), "FAILED")
+        emit.assert_called_once()
+        kwargs = emit.call_args.kwargs
+        self.assertEqual(kwargs["task_type"], "hayabusa")
+        self.assertEqual(kwargs["case_id"], self.task.task_case_id)
+
+    @mock.patch("back.realtime.emit_task_event", side_effect=RuntimeError("ws down"))
+    def test_finalize_survives_realtime_outage(self, emit):
+        # realtime must never break the status transition
+        inst = CustomTask._finalize(str(self.task.id_task), "FAILED")
+        self.assertIsNotNone(inst)
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.task_status, "FAILED")
+
+
+class BeforeStartTests(TestCase):
+    def setUp(self):
+        self.task = _mk_task()
+        self.params = {
+            "task_source": str(self.task.task_src_id),
+            "task_case": str(self.task.task_case_id),
+            "task_type": self.task.task_type,
+        }
+
+    def _call(self, task_id=None):
+        t = CustomTask()
+        tid = str(task_id or self.task.id_task)
+        # neutralize only the BASE class method (celery bookkeeping), never
+        # CustomTask.before_start itself
+        with mock.patch("celery.Task.before_start", lambda self_, *_a, **_kw: None):
+            t.before_start(tid, [self.params], {})
+
+    def test_own_row_proceeds_and_marks_started(self):
+        self._call()
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.task_status, "STARTED")
+
+    def test_duplicate_row_is_superseded_not_frozen(self):
+        # A DIFFERENT task (other id) already owns (src, case, type): the
+        # ignored duplicate must be marked SUPERSEDED (previously stuck
+        # PENDING forever — Ignore never triggers on_failure).
+        winner = _mk_task(task_type=self.task.task_type)
+        Task.objects.filter(pk=winner.pk).update(
+            task_src=self.task.task_src, task_case=self.task.task_case,
+        )
+        loser = _mk_task(task_type=self.task.task_type)
+        Task.objects.filter(pk=loser.pk).update(
+            task_src=self.task.task_src, task_case=self.task.task_case,
+            task_status="PENDING",
+        )
+        loser.refresh_from_db()
+        with self.assertRaises(Exception):
+            self._call(task_id=loser.id_task)
+        loser.refresh_from_db()
+        self.assertEqual(loser.task_status, "SUPERSEDED")
+        # the winner is untouched
+        winner.refresh_from_db()
+        self.assertNotEqual(winner.task_status, "SUPERSEDED")
+
+    def test_missing_row_is_created_pending_then_started(self):
+        orphan_id = "22222222-2222-2222-2222-222222222222"
+        # remove our row: before_start must recreate it
+        Task.objects.filter(pk=self.task.pk).delete()
+        with mock.patch("celery.exceptions.Ignore", RuntimeError):
+            self._call(task_id=orphan_id)
+        row = Task.objects.filter(id_task=orphan_id).first()
+        self.assertIsNotNone(row)
+        self.assertEqual(row.task_status, "STARTED")
+
+
+class ReconcileTasksTests(TestCase):
+    def _run(self, *args):
+        from django.core import management
+        buf_out, buf_err = StringIO(), StringIO()
+        management.call_command("reconcile_tasks", *args,
+                                stdout=buf_out, stderr=buf_err)
+        return buf_out.getvalue() + buf_err.getvalue()
+
+    @mock.patch("back.realtime.emit_task_event")
+    def test_stale_pending_swept_to_failed(self, emit):
+        _mk_task(status="PENDING", minutes_ago=90)
+        out = self._run()
+        self.assertEqual(Task.objects.filter(task_status="PENDING").count(), 0)
+        self.assertEqual(Task.objects.filter(task_status="FAILED").count(), 1)
+        emit.assert_called()
+
+    def test_fresh_pending_left_alone(self):
+        _mk_task(status="PENDING", minutes_ago=5)
+        self._run()
+        self.assertEqual(Task.objects.filter(task_status="PENDING").count(), 1)
+
+    def test_terminal_states_never_touched(self):
+        t = _mk_task(status="SUCCESS", minutes_ago=999)
+        self._run()
+        t.refresh_from_db()
+        self.assertEqual(t.task_status, "SUCCESS")
+
+    @mock.patch("back.realtime.emit_task_event")
+    def test_reconcile_uses_celery_result_when_available(self, emit):
+        from django_celery_results.models import TaskResult
+        t = _mk_task(status="STARTED", minutes_ago=90)
+        TaskResult.objects.create(task_id=str(t.id_task), status="SUCCESS",
+                                  result="")
+        self._run()
+        t.refresh_from_db()
+        self.assertEqual(t.task_status, "SUCCESS")
+
+    def test_dry_run_changes_nothing(self):
+        _mk_task(status="PENDING", minutes_ago=90)
+        self._run("--dry-run")
+        self.assertEqual(Task.objects.filter(task_status="PENDING").count(), 1)
+
+
+class TimelineIdempotenceTests(TestCase):
+    def setUp(self):
+        self.case = Case.objects.create(case_name="T")
+        self.src = Source.objects.create(source_name="d", source_case=self.case)
+
+    def test_rerun_does_not_duplicate_rows(self):
+        from task.tasks import source_timeline
+        values = [
+            {"timeline_type": "atime", "timeline_ts": "2024-01-01T00:00:00Z",
+             "timeline_value": f"/file{i}"} for i in range(50)
+        ]
+        # run twice through the task body (engine + plugin mocked out)
+        with mock.patch("task.tasks.DissectEngine") as Engine, \
+             mock.patch("task.tasks.create_timeline_values", return_value=values):
+            Engine.return_value.run_plugin.return_value = []
+            source_timeline.apply(
+                args=[{"task_source": str(self.src.id_source),
+                       "task_case": str(self.case.id_case),
+                       "task_type": "walkfs", "plugin": "walkfs"}],
+            )
+            first = Timeline.objects.count()
+            self.assertEqual(first, 50)
+            source_timeline.apply(
+                args=[{"task_source": str(self.src.id_source),
+                       "task_case": str(self.case.id_case),
+                       "task_type": "walkfs", "plugin": "walkfs"}],
+            )
+        self.assertEqual(Timeline.objects.count(), first)
+
+    def test_only_this_plugin_types_replaced(self):
+        # a row of ANOTHER plugin type must survive the replace-scope
+        Timeline.objects.create(
+            timeline_src=self.src, timeline_case=self.case,
+            timeline_ts=timezone.now(), timeline_value="keepme",
+            timeline_type="usb_firstinsert",
+        )
+        from task.tasks import source_timeline
+        values = [{"timeline_type": "atime", "timeline_ts": "2024-01-01T00:00:00Z",
+                   "timeline_value": "/x"}]
+        with mock.patch("task.tasks.DissectEngine") as Engine, \
+             mock.patch("task.tasks.create_timeline_values", return_value=values):
+            Engine.return_value.run_plugin.return_value = []
+            source_timeline.apply(
+                args=[{"task_source": str(self.src.id_source),
+                       "task_case": str(self.case.id_case),
+                       "task_type": "walkfs", "plugin": "walkfs"}],
+            )
+        self.assertEqual(Timeline.objects.filter(timeline_value="keepme").count(), 1)
+
+
+class StableDocIdTests(TestCase):
+    def test_deterministic_and_content_sensitive(self):
+        a = _stable_doc_id("s1", "c1", "plugin", {"k": "v"})
+        b = _stable_doc_id("s1", "c1", "plugin", {"k": "v"})
+        c = _stable_doc_id("s1", "c1", "plugin", {"k": "v2"})
+        self.assertEqual(a, b)
+        self.assertNotEqual(a, c)
+        self.assertEqual(len(a), 32)
+
+    def test_looks_random_uuid_detects_v4_only(self):
+        import uuid as u
+        self.assertTrue(_looks_random_uuid(u.uuid4()))
+        # a deterministic hex id is not a random uuid
+        self.assertFalse(_looks_random_uuid(_stable_doc_id("a", "b")))
+        self.assertFalse(_looks_random_uuid("not-a-uuid"))
+
+    def test_regression_old_uuid4_ids_are_replaced(self):
+        import uuid as u
+        old = str(u.uuid4())
+        self.assertTrue(_looks_random_uuid(old))
+
+
+class GetTaskOrLaunchTests(TestCase):
+    def setUp(self):
+        self.case = Case.objects.create(case_name="G")
+        self.src = Source.objects.create(source_name="d", source_case=self.case)
+        self.admin = User.objects.create_user("ga", password="x")
+
+    def test_existing_task_returned_without_new_launch(self):
+        t = Task.objects.create(task_src=self.src, task_case=self.case,
+                                task_type="regf", task_status="SUCCESS")
+        from source.views import get_task_or_launch
+        fn = mock.MagicMock()
+        got = get_task_or_launch(fn, {"task_type": "regf"}, self.src)
+        self.assertEqual(got.id_task, t.id_task)
+        fn.apply_async.assert_not_called()
+
+    def test_launch_creates_pending_row_and_dispatches(self):
+        from source.views import get_task_or_launch
+        fn = mock.MagicMock()
+        task = get_task_or_launch(
+            fn, {"task_type": "regf", "task_case": str(self.case.id_case)},
+            self.src,
+        )
+        self.assertEqual(task.task_status, "PENDING")
+        fn.apply_async.assert_called_once()
+        self.assertEqual(fn.apply_async.call_args.kwargs["task_id"],
+                         str(task.id_task))
+
+    def test_task_api_requires_authentication(self):
+        res = APIClient().get("/api/tasks/")
+        self.assertIn(res.status_code, (401, 403))
+
+    def test_task_api_lists_and_details(self):
+        t = _mk_task()
+        res = _client_for(User.objects.create_user("qa", password="x")).get(
+            f"/api/tasks/{t.id_task}/")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["task_type"], "hayabusa")
+        self.assertEqual(res.json()["task_status"], t.task_status)

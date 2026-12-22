@@ -27,7 +27,7 @@ def _verify_source(source_id: str) -> str:
     Returns the status: 'OK', 'MISMATCH', 'NO_BASELINE' or 'ERROR'.
     Persists an AuditLog entry and the `source_hash_verified_at` timestamp.
     """
-    from source.views import compute_source_sha256
+    from source.services import compute_source_sha256
     from django.utils import timezone as tz
 
     try:

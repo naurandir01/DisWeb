@@ -19,3 +19,13 @@ class Task(models.Model):
     
     def __str__(self):
         return self.task_case.case_name +'/'+self.task_src.source_name+':'+self.task_type
+
+    def to_dict(self):
+        return {
+            "id_task": str(self.id_task),
+            "task_type": self.task_type,
+            "task_status": self.task_status,
+            "create": self.create.isoformat() if self.create else None,
+            "task_case": str(self.task_case_id),
+            "task_src": str(self.task_src_id),
+        }

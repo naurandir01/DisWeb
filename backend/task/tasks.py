@@ -5,17 +5,20 @@ from celery import shared_task
 from celery import Task as CeleryTask
 from case.models import Case
 from source.dissect_engine import DissectEngine
-from artefact.models import Artefact
+from artefact.models import Artefact, Timeline
 from yaras.models import YaraRule
 from source.models import Source
 from .models import Task
-from artefact.views import add_artefact, add_timeline, add_registry
+from artefact.services import add_artefact, add_timeline, add_registry
 from django.core.exceptions import ObjectDoesNotExist
 from celery.exceptions import Ignore
+from django.utils import timezone
+from django.db import transaction
 from back.meilisearch_engine import MeiliSearchClient
-from back.meili_bulk import add_documents_chunked
+from back.meili_bulk import add_documents_chunked, normalize_ts
 import json
 import uuid
+import hashlib
 
 logger = logging.getLogger(__name__)
 
@@ -33,20 +36,36 @@ class CustomTask(CeleryTask):
         task_src = Source.objects.get(id_source=params['task_source'])
         task_case = Case.objects.get(id_case=params['task_case'])
         # Check if a task with the same parameters already exists
-        try:
-            existing = Task.objects.get(
-                task_src=task_src,
-                task_case=task_case,
-                task_type=params['task_type'],
-            )
-            # FIX (self-owned row): the launching view now CREATES the Task
-            # row with the same id it passes as Celery task_id. A row with
-            # OUR task_id is our own registration — proceed, don't Ignore.
-            # Only a row created by ANOTHER task (different id) is a real
-            # duplicate launch -> Ignore to avoid re-indexing twice.
-            if str(existing.id_task) != str(task_id):
+        # filter().first() rather than get(): historical duplicates exist
+        # (pre-uniqueness launches) and get() would blow up with
+        # MultipleObjectsReturned instead of proceeding.
+        existing = Task.objects.filter(
+            task_src=task_src,
+            task_case=task_case,
+            task_type=params['task_type'],
+        ).exclude(
+            # FIX (self-match): exclude OUR OWN row — when a historical
+            # duplicate exists, filter(...).first() could return either
+            # row non-deterministically; matching ourselves made the
+            # duplicate check silently pass (race window reopened).
+            id_task=task_id
+        ).first()
+        own_row_exists = Task.objects.filter(id_task=task_id).exists()
+        if existing is not None or own_row_exists:
+            # Our own row already registered (view pre-created it) → proceed.
+            # A row for ANOTHER task id (same src/case/type) → real duplicate
+            # launch → Ignore (below). Both fall through to STARTED.
+            if existing is not None:
+                # Reliability: an Ignore NEVER triggers on_failure, so the
+                # row that triggered the ignore stayed PENDING forever.
+                # Mark the loser row (ours, freshly created by the racing
+                # view) as SUPERSEDED so the UI does not show a frozen
+                # PENDING job.
+                Task.objects.filter(id_task=task_id).update(
+                    task_status="SUPERSEDED"
+                )
                 raise Ignore(f"Task with ID {task_id} already exists.")
-        except Task.DoesNotExist:
+        else:
             Task(
                 id_task=task_id,
                 task_src=task_src,
@@ -54,59 +73,143 @@ class CustomTask(CeleryTask):
                 task_type=params['task_type'],
                 task_status="PENDING",  # Set the initial status to PENDING
             ).save()
+        # Reliability: from this point the task IS running — reflect it so a
+        # crashed worker (whose on_failure never fires) leaves a STARTED row
+        # that the reconcile sweep can spot, instead of a lying PENDING.
+        Task.objects.filter(id_task=task_id).update(task_status="STARTED")
         return super().before_start(task_id, args, kwargs)
 
-    def on_success(self, retval, task_id, args, kwargs):
+    @staticmethod
+    def _finalize(task_id, status):
+        """Atomic status transition + realtime event (shared by callbacks).
+
+        update() is a single UPDATE, immune to the read-modify-write race of
+        get()+save() when the reconcile sweep runs concurrently.
+        """
+        updated = Task.objects.filter(id_task=task_id).update(task_status=status)
+        if not updated:
+            logger.warning("Task with ID %s does not exist (finalize %s).", task_id, status)
+            return
+        task_instance = Task.objects.get(id_task=task_id)
         try:
-            # Update the task status in the database
-            task_instance = Task.objects.get(id_task=task_id)  # Get the Task instance using the Celery task ID
-            task_instance.task_status = "SUCCESS"  # Update the status
-            task_instance.save()
-            # REALTIME: notify every connected client that this analysis
-            # finished (UIs can stop polling and refresh their grid)
             from back.realtime import emit_task_event
             emit_task_event(
-                "SUCCESS",
+                status,
                 task_type=task_instance.task_type,
                 source_id=task_instance.task_src_id,
                 case_id=task_instance.task_case_id,
                 task_id=task_id,
             )
-        except ObjectDoesNotExist:
-            logger.warning("Task with ID %s does not exist (on_success).", task_id)
+        except Exception:
+            logger.exception("emit_task_event failed for task %s", task_id)
+        return task_instance
+
+    def on_success(self, retval, task_id, args, kwargs):
+        task_instance = self._finalize(task_id, "SUCCESS")
+        if task_instance is not None:
+            logger.info("Task %s (id=%s) SUCCESS on source %s",
+                        task_instance.task_type, task_id, task_instance.task_src_id)
         return super().on_success(retval, task_id, args, kwargs)
 
     def on_failure(self, exc, task_id, args, kwargs, einfo):
-        try:
-            # Update the task status in the database
-            task_instance = Task.objects.get(id_task=task_id)
-            task_instance.task_status = "FAILED"  # Update the status
-            task_instance.save()
+        task_instance = self._finalize(task_id, "FAILED")
+        if task_instance is not None:
             # Forensic relevance: task failures must be clearly visible in
             # logs (investigator needs to know which analysis could not run)
             logger.error(
                 "Task %s (id=%s) FAILED on source %s: %s",
                 task_instance.task_type, task_id, task_instance.task_src_id, exc,
             )
-            # REALTIME: task failure notification (everyone: an analyst must
-            # know that the analysis they launched did not produce results)
-            from back.realtime import emit_task_event
-            emit_task_event(
-                "FAILED",
-                task_type=task_instance.task_type,
-                source_id=task_instance.task_src_id,
-                case_id=task_instance.task_case_id,
-                task_id=task_id,
-            )
-        except ObjectDoesNotExist:
-            logger.warning("Task with ID %s does not exist (on_failure).", task_id)
         return super().on_failure(exc, task_id, args, kwargs, einfo)
 
 
 def _artefact_index(task_case):
-    """Resolve the Meilisearch artefacts index of a case."""
-    meili_client = MeiliSearchClient.client
-    return meili_client.index(task_case.case_name + '_artefacts')
+    """Resolve the Meilisearch artefacts index of a case.
+
+    Single canonical resolver (get_index): reads AND writes always get the
+    same uid, whatever app builds the name. Kept as a thin wrapper because
+    tasks already imported it everywhere.
+    """
+    from back.meilisearch_engine import get_index
+    return get_index(task_case)
+
+
+def _stable_doc_id(*parts) -> str:
+    """Deterministic document id for Meilisearch artefacts.
+
+    Meilisearch upserts on the primary key, so a STABLE id turns a re-run
+    into a replacement instead of a duplicate (uuid4 made every redelivery
+    insert a full second copy of the artefacts). Deterministic on
+    (source, case, plugin, content) — identical content = same id.
+    """
+    digest = hashlib.sha256("\x1f".join(str(p) for p in parts).encode()).hexdigest()
+    return digest[:32]
+
+
+def _looks_random_uuid(value) -> bool:
+    """True when the id is a random v4 uuid (i.e. ours/not meaningful)."""
+    try:
+        return uuid.UUID(str(value)).version == 4
+    except (ValueError, AttributeError, TypeError):
+        return False
+
+
+# ---------------------------------------------------------------------------
+# ARCH (#10): generic task factory.
+#
+# Every "run a Dissect plugin and index its output" task repeats the same
+# pipeline: load Source/Case, open the engine, produce documents, stamp
+# source/case/plugin/id-stable, normalize ts, chunked push. A new plugin
+# is now ONE small function producing documents plus one factory call —
+# the factory owns all reliability machinery (stable ids, chunking).
+# ---------------------------------------------------------------------------
+
+class _TaskContext:
+    """Loaded once per task run: source, case, engine and doc helpers."""
+
+    def __init__(self, params):
+        self.params = params
+        self.task_src = Source.objects.get(id_source=params['task_source'])
+        self.task_case = Case.objects.get(id_case=params['task_case'])
+        self.disk = DissectEngine(self.task_src)
+
+    @property
+    def index(self):
+        return _artefact_index(self.task_case)
+
+    def finalize_doc(self, doc, plugin_label):
+        """Annotate + id-stamp + normalize one document before push."""
+        doc['plugin'] = doc.get('plugin', plugin_label)
+        doc.setdefault('source', str(self.task_src.id_source))
+        doc.setdefault('case', str(self.task_case.id_case))
+        # IDEMPOTENCE: content-derived stable id — but respect an id the
+        # plugin itself provided (only uuid4 placeholder ids replaced).
+        if 'id' not in doc or _looks_random_uuid(doc.get('id')):
+            doc['id'] = _stable_doc_id(
+                self.task_src.id_source, self.task_case.id_case,
+                plugin_label, doc,
+            )
+        normalize_ts(doc)
+        return doc
+
+
+def _indexing_task(task_type: str, doc_producer, *, generate: bool = False):
+    """Build (and register as shared_task) a CustomTask-backed Celery task.
+
+    doc_producer(ctx) returns either a list of documents or, with
+    generate=True, a generator of documents (memory-bounded for plugins
+    yielding millions of records).
+    """
+
+    @shared_task(bind=True, base=CustomTask, name=f"task.tasks.source_{task_type}")
+    def _task(self, params):
+        ctx = _TaskContext(params)
+        # chunked bulk push (works with generators too, so memory stays
+        # bounded for plugins yielding millions of records)
+        add_documents_chunked(ctx.index, doc_producer(ctx))
+        return self.request.id
+
+    return _task
 
 
 @shared_task(bind=True, base=CustomTask)
@@ -131,16 +234,21 @@ def source_hayabusa(self, params):
         art['plugin'] = 'hayabusa'
         art['source'] = str(task_src.id_source)
         art['case'] = str(task_case.id_case)
-        art['id'] = str(uuid.uuid4())
+        # IDEMPOTENCE: stable id (content-derived) instead of uuid4 — a
+        # redelivered task REPLACES documents instead of duplicating them.
+        art['id'] = _stable_doc_id(task_src.id_source, task_case.id_case,
+                                   'hayabusa', art)
+        # Feature (unified timeline): normalized ts from hayabusa's Timestamp
+        normalize_ts(art)
 
     # FIX (sprint 2): bulk indexing instead of one HTTP call per document
     add_documents_chunked(_artefact_index(task_case), hayabusa_res)
     return self.request.id
 
 
-@shared_task(bind=True, base=CustomTask)
-def source_photorec(self, params):
-    return self.request.id
+# ARCH: source_photorec stub REMOVED — it was an empty task (returned its
+# id, did nothing), never routed, never dispatched. Implement the real
+# photorec task here when the feature lands (pattern: source_plugin).
 
 
 def create_timeline_values(type, values):
@@ -193,15 +301,34 @@ def source_timeline(self, params):
     artefact = disk.run_plugin({'name': params['plugin'], 'params': ''})
     values = create_timeline_values(params['plugin'], artefact)
 
-    for value in values:
-        timeline_params = {
-            'timeline_type': value['timeline_type'],
-            'timeline_ts': value['timeline_ts'],
-            'timeline_src': task_src,
-            'timeline_case': task_case,
-            'timeline_value': value['timeline_value'],
-        }
-        add_timeline(timeline_params)
+    # Bulk insert: walkfs emits 4 rows per file (hundreds of thousands of
+    # events); one INSERT per row through add_timeline made this task crawl.
+    # batch_size keeps parameter counts below PG's 65535 bound.
+    # IDEMPOTENCE: a redelivered/retried task previously inserted a FULL
+    # duplicate set of rows. The task owns ALL timeline rows of its source
+    # for this plugin type, so replacing them makes a re-run converge to the
+    # same state (delete inside the insert transaction = atomic refresh).
+    timelines = [
+        Timeline(
+            timeline_type=value['timeline_type'],
+            timeline_ts=value['timeline_ts'],
+            timeline_src=task_src,
+            timeline_case=task_case,
+            timeline_value=value['timeline_value'],
+        )
+        for value in values
+        if value['timeline_ts'] is not None
+    ]
+    timeline_types = {t.timeline_type for t in timelines}
+    with transaction.atomic():
+        if timeline_types:
+            Timeline.objects.filter(
+                timeline_src=task_src, timeline_type__in=timeline_types
+            ).delete()
+        for i in range(0, len(timelines), 5_000):
+            Timeline.objects.bulk_create(
+                timelines[i : i + 5_000], batch_size=5_000
+            )
     return self.request.id
 
 
@@ -229,34 +356,35 @@ def source_regf(self, params):
 
     def regf_documents():
         for reg in registry_content:
+            base = {
+                'source': str(task_src.id_source),
+                'case': str(task_case.id_case),
+                'key': reg['key'],
+                'path': reg['path'],
+                'plugin': 'regf',
+            }
             try:
-                yield {
-                    'source': str(task_src.id_source),
-                    'case': str(task_case.id_case),
-                    'key': reg['key'],
-                    'path': reg['path'],
+                doc = {
+                    **base,
                     'parent': '\\'.join(reg['path'].split('\\')[:-1]),
-                    'plugin': 'regf',
                     'value': reg['value'],
                     'name': reg['name'],
                     'datatype': reg['datatype'],
                     'ts': reg['ts'],
-                    'id': str(uuid.uuid4()),
                 }
             except KeyError:
-                yield {
-                    'source': str(task_src.id_source),
-                    'case': str(task_case.id_case),
-                    'key': reg['key'],
-                    'path': reg['path'],
-                    'plugin': 'regf',
+                doc = {
+                    **base,
                     'parent': '\\'.join(reg['path'].split('\\')[:-1]),
                     'value': '-',
                     'name': '-',
                     'datatype': '-',
                     'ts': reg['ts'],
-                    'id': str(uuid.uuid4()),
                 }
+            # IDEMPOTENCE: content-derived stable id (see _stable_doc_id)
+            doc['id'] = _stable_doc_id(task_src.id_source, task_case.id_case,
+                                       'regf', doc)
+            yield doc
 
     # FIX (sprint 2): chunked bulk push — registry dumps easily reach
     # hundreds of thousands of values
@@ -264,89 +392,59 @@ def source_regf(self, params):
     return self.request.id
 
 
-@shared_task(bind=True, base=CustomTask)
-def source_plugin(self, params):
-    """Run a plugin on a disk and store the result in the index <case_name>_artefact
-    of the meilisearch instance.
+# ARCH (#10): the three uniform "run engine -> produce docs -> stable id ->
+# chunked push" tasks are built by the _indexing_task factory; only their
+# DOC PRODUCTION differs. source_hayabusa / source_regf / source_timeline /
+# source_timeline_fs keep dedicated bodies (extra pipelines: hayabusa
+# binary, SQL writer, recursive walk) — forcing them into the factory
+# would hide their specifics behind flags.
 
-    Args:
-        params (json): the parameters of the task:
-            task_source: id of the source,
-            task_case: id of the case,
-            task_type: the plugin name to execute,
 
-    Returns:
-        UUID: id of the task
-    """
-    task_src = Source.objects.get(id_source=params['task_source'])
-    task_case = Case.objects.get(id_case=params['task_case'])
-
-    disk = DissectEngine(task_src)
-    plugin_resultat = disk.run_plugin_generator(
+def _plugin_docs(ctx):
+    """Generic plugin runner: stream the plugin's record generator."""
+    plugin_resultat = ctx.disk.run_plugin_generator(
         {
-            'name': params['task_type'],
-            'params': params['params'],
-            'case': task_case.id_case,
-            'source': task_src.id_source,
+            'name': ctx.params['task_type'],
+            'params': ctx.params.get('params'),
+            'case': ctx.task_case.id_case,
+            'source': ctx.task_src.id_source,
         }
     )
-
-    # FIX (sprint 2): chunked bulk push (works with generators too, so
-    # memory stays bounded for plugins yielding millions of records)
-    add_documents_chunked(_artefact_index(task_case), plugin_resultat)
-    return self.request.id
+    for doc in plugin_resultat:
+        yield ctx.finalize_doc(doc, ctx.params['task_type'])
 
 
-@shared_task(bind=True, base=CustomTask)
-def source_yara(self, params):
-    """Run a yara rule on a disk.
-
-    Args:
-        params (json): the parameters of the task:
-            task_source: id of the source,
-            task_case: id of the case,
-            task_type: the name of the task,
-            yara_rule: id of the yara rule to execute,
-            yara_size: size of the files to scan in bytes
-
-    Returns:
-        UUID: id of the task
-    """
-    task_src = Source.objects.get(id_source=params['task_source'])
-    task_case = Case.objects.get(id_case=params['task_case'])
-    task_yara = YaraRule.objects.get(id_yararule=params['yara_rule'])
-    size = params['yara_size']
-
-    disk = DissectEngine(source=task_src)
-    res = disk.run_plugin(
+def _yara_docs(ctx):
+    task_yara = YaraRule.objects.get(id_yararule=ctx.params['yara_rule'])
+    res = ctx.disk.run_plugin(
         {
             'name': 'yara',
-            'params': ['-r', task_yara.yararule_path, '-m', str(size)],
-            'case': task_case.id_case,
-            'source': task_src.id_source,
+            'params': ['-r', task_yara.yararule_path, '-m', str(ctx.params['yara_size'])],
+            'case': ctx.task_case.id_case,
+            'source': ctx.task_src.id_source,
         }
     )
+    for doc in res:
+        # include the rule identity in the stable id (same file matched by
+        # two rules must stay two distinct documents)
+        if 'id' not in doc or _looks_random_uuid(doc.get('id')):
+            doc['id'] = _stable_doc_id(ctx.task_src.id_source, ctx.task_case.id_case,
+                                       'yara', task_yara.id_yararule, doc)
+        yield ctx.finalize_doc(doc, 'yara')
 
-    # FIX (sprint 2): chunked bulk push
-    add_documents_chunked(_artefact_index(task_case), res)
-    return self.request.id
 
-
-@shared_task(bind=True, base=CustomTask)
-def source_directory(self, params):
-    task_src = Source.objects.get(id_source=params['task_source'])
-    task_case = Case.objects.get(id_case=params['task_case'])
-
-    directory = params['directory']
-
-    disk = DissectEngine(task_src)
-    directory_content = disk.get_directory_content(
-        path=directory, case=task_case.id_case, source=task_src.id_source
+def _directory_docs(ctx):
+    directory_content = ctx.disk.get_directory_content(
+        path=ctx.params['directory'], case=ctx.task_case.id_case,
+        source=ctx.task_src.id_source,
     )
+    for doc in directory_content:
+        yield ctx.finalize_doc(doc, 'directory')
 
-    # FIX (sprint 2): chunked bulk push
-    add_documents_chunked(_artefact_index(task_case), directory_content)
-    return self.request.id
+
+source_plugin = _indexing_task("plugin", _plugin_docs, generate=True)
+source_yara = _indexing_task("yara", _yara_docs, generate=True)
+source_directory = _indexing_task("directory", _directory_docs)
 
 
 @shared_task(bind=True, base=CustomTask)
@@ -377,14 +475,23 @@ def source_timeline_fs(self, params):
         documents = []
         for entry in fs:
             for prefix, ts_key in (('A', 'atime'), ('B', 'btime'), ('C', 'ctime'), ('M', 'mtime')):
-                documents.append({
+                doc = {
                     'plugin': prefix,
                     'ts': entry[ts_key],
                     'source': str(task_src.id_source),
                     'case': str(task_case.id_case),
                     'path': entry['path'],
-                    'id': str(uuid.uuid4()),
-                })
+                }
+                # FIX (nanosecond timestamps): the timeline plugin emits epochs
+                # in NANOSECONDS (1575650940000000000) — normalize_ts reduces
+                # them to an ISO string the grid/chart can parse.
+                normalize_ts(doc)
+                # IDEMPOTENCE: content-derived stable id (source, case,
+                # stamp-type, path, ts) — a redelivered walk REPLACES its
+                # documents instead of duplicating the whole tree.
+                doc['id'] = _stable_doc_id(task_src.id_source, task_case.id_case,
+                                           prefix, entry['path'], doc['ts'])
+                documents.append(doc)
             # LOOP GUARD: Windows junctions/symlinks ("Application Data",
             # "All Users", "SendTo"…) report is_dir()==True but RE-PARENT to
             # ancestors -> descending into them loops forever, re-indexing

@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/5.1/ref/settings/
 """
 
 from pathlib import Path
+from django.core.exceptions import ImproperlyConfigured
 from back.keyconfig import Database, CaseDirectory,Redis,CSRF,CeleryWorker
 from datetime import timedelta
 import os
@@ -34,6 +35,23 @@ DEBUG = _os.environ.get("DJANGO_DEBUG", "False").lower() == "true"
 ALLOWED_HOSTS = _os.environ.get(
     "DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1"
 ).split(",")
+
+# SECURITY (fail-fast): with DEBUG off, running on dev-default secrets is a
+# production incident waiting to happen — refuse to boot instead.
+_INSECURE_DEFAULTS = {
+    "DJANGO_SECRET_KEY": _os.environ.get("DJANGO_SECRET_KEY") in (None, "DEV_SECRET_2"),
+    "POSTGRES_PASSWORD": _os.environ.get("POSTGRES_PASSWORD", "admin") == "admin",
+    "CELERY_BROKER_URL": "guest:guest" in _os.environ.get("CELERY_BROKER_URL", ""),
+}
+# SECURITY (fail-fast): with DEBUG off, running on dev-default secrets is a
+# production incident waiting to happen — refuse to boot instead. Django's
+# test runner flips DEBUG itself, so only enforce when explicitly disabled.
+if not DEBUG and _os.environ.get("DJANGO_TESTS_RUNNING") != "1" and any(_INSECURE_DEFAULTS.values()):
+    _offenders = ", ".join(k for k, bad in _INSECURE_DEFAULTS.items() if bad)
+    raise ImproperlyConfigured(
+        "Refusing to start with insecure default secrets in production: "
+        f"{_offenders}. Set real values in the environment/.env."
+    )
 
 # SECURITY (sprint 3): HTTPS-only protections, enabled when DEBUG is off.
 # The backend sits behind nginx (TLS terminates there), hence the proxy
@@ -95,6 +113,8 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
         "rest_framework_simplejwt.authentication.JWTAuthentication",
     ],
+    # ARCH: one error envelope for the whole API ({detail, errors?})
+    "EXCEPTION_HANDLER": "back.apibase.api_exception_handler",
     # SECURITY: safety net — any DRF view forgetting permission_classes
     # is protected by default. Views inheriting BaseApiView set the
     # same requirement explicitly.
@@ -179,6 +199,12 @@ else:
             "PASSWORD": Database.PASSWORD,
             "HOST": Database.HOST,
             "PORT": Database.PORT,
+            # Persistent connections: with CONN_MAX_AGE=0 (default) every
+            # request opens and closes a TCP+auth round-trip to Postgres.
+            # 60s keeps connections warm between requests; the worker pool
+            # stays bounded because each Django process holds <= 1 idle conn.
+            "CONN_MAX_AGE": 60,
+            "CONN_HEALTH_CHECKS": True,
         }
     }
 
@@ -297,4 +323,22 @@ CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
 CELERY_TRACK_STARTED = True
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+
+# RELIABILITY: analysis tasks are long (minutes on big images).
+# - acks_late: the message is acknowledged AFTER completion, so a worker
+#   crash/restart re-delivers the task instead of silently losing it.
+# - task_reject_on_error: a hard failure (OOM kill) rejects the message so
+#   it is redelivered rather than dropped.
+# - time limits: without them a hung plugin run holds a worker forever;
+#   soft limit raises an exception (handled -> on_failure marks FAILED),
+#   hard limit kills the child process.
+CELERY_TASK_ACKS_LATE = True
+CELERY_TASK_REJECT_ON_WORKER_LOST = True
+CELERY_TASK_SOFT_TIME_LIMIT = 60 * 60        # 1 h — analysis tasks are long
+CELERY_TASK_TIME_LIMIT = 60 * 60 + 300
+
+# STALE TASK SWEEP: if the worker died between delivery and completion, the
+# Task row stays PENDING forever with no callback to fix it. The reconcile
+# sweep (back/management/commands/reconcile_tasks.py) closes those rows by
+# checking Celery's own result backend state.
 

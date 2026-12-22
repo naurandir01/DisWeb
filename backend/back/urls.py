@@ -28,6 +28,7 @@ urlpatterns = [
     path("api/",include("artefact.urls")),
     path("api/",include("yaras.urls")),
     path("api/",include("source.urls")),
+    path("api/",include("task.urls")),
     path("api/",include("user.urls")),
     path("api/",include("stix.urls")),
     path("api/",include("hayabusa.urls")),

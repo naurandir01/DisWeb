@@ -17,7 +17,7 @@ is the deployment-time repair path; the query-time self-healing wrapper
 from django.core.management.base import BaseCommand
 
 from case.models import Case
-from back.meilisearch_engine import MeiliSearchClient
+from back.meilisearch_engine import MeiliSearchClient, index_uid
 from back.meili_bulk import ensure_index_settings
 
 
@@ -42,7 +42,7 @@ class Command(BaseCommand):
         case_names = set()
         ok, skipped, failed = 0, 0, 0
         for case in Case.objects.all():
-            uid = case.case_name + "_artefacts"
+            uid = index_uid(case)
             case_names.add(uid)
             if uid not in existing_uids:
                 skipped += 1
