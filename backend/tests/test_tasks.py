@@ -25,6 +25,7 @@ from case.models import Case
 from source.models import Source
 from artefact.models import Timeline
 from task.models import Task
+from user.models import Profile
 from task.tasks import CustomTask, _stable_doc_id, _looks_random_uuid
 
 
@@ -296,3 +297,49 @@ class GetTaskOrLaunchTests(TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json()["task_type"], "hayabusa")
         self.assertEqual(res.json()["task_status"], t.task_status)
+
+
+class RelaunchTests(TestCase):
+    """POST /sources/<id>/relaunch/<type>/ — purge + reset + re-dispatch."""
+
+    def setUp(self):
+        self.admin = User.objects.create_user("rl", password="x")
+        Profile.objects.create(user=self.admin, role="ADMIN")
+        self.case = Case.objects.create(case_name="RL")
+        self.src = Source.objects.create(source_name="d", source_case=self.case)
+
+    def _post(self, task_type, user=None):
+        client = _client_for(user or self.admin)
+        return client.post(f"/api/sources/{self.src.id_source}/relaunch/{task_type}/")
+
+    def test_relaunch_timeline_purges_and_redispatches(self):
+        Timeline.objects.create(
+            timeline_src=self.src, timeline_case=self.case,
+            timeline_ts=timezone.now(), timeline_value="old", timeline_type="atime",
+        )
+        Task.objects.create(task_src=self.src, task_case=self.case,
+                            task_type="timeline", task_status="SUCCESS")
+        with mock.patch("source.views_analysis.logger"):
+            res = self._post("timeline")
+        self.assertEqual(res.status_code, 200)
+        # old rows purged
+        self.assertEqual(Timeline.objects.filter(timeline_value="old").count(), 0)
+        # task row reset to PENDING
+        task = Task.objects.get(task_src=self.src, task_type="timeline")
+        self.assertEqual(task.task_status, "PENDING")
+
+    def test_relaunch_refuses_unknown_type(self):
+        res = self._post("walkfs")
+        self.assertEqual(res.status_code, 400)
+
+    def test_relaunch_blocked_while_pending(self):
+        Task.objects.create(task_src=self.src, task_case=self.case,
+                            task_type="regf", task_status="PENDING")
+        res = self._post("regf")
+        self.assertEqual(res.status_code, 409)
+
+    def test_relaunch_requires_analyst_or_admin(self):
+        viewer = User.objects.create_user("vw", password="x")
+        Profile.objects.create(user=viewer, role="VIEWER")
+        res = self._post("timeline", user=viewer)
+        self.assertIn(res.status_code, (403, 401))

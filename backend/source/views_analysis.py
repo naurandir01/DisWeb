@@ -11,7 +11,8 @@ from rest_framework.response import Response
 from back.apibase import BaseApiView
 from back.meilisearch_engine import MeiliSearchClient, get_index
 from back.filters import escape_filter_value
-from artefact.models import Artefact
+from back.roles import IsAdminOrAnalyst
+from artefact.models import Artefact, Registry, Timeline
 from case.models import Case
 from source.dissect_engine import DissectEngine
 from source.models import Source
@@ -212,6 +213,127 @@ class SourceArtefact(BaseApiView):
                     "values": [],
                     "status": task.task_status,
                 })
+
+
+ALLOWED_RELAUNCH = {"hayabusa", "regf", "timeline", "timeline_fs"}
+
+
+class SourceTaskRelaunch(BaseApiView):
+    """POST /sources/<id>/relaunch/<task_type>/ — force a fresh run.
+
+    The plain GET launch path short-circuits on an existing Task row
+    (SUCCESS = inert), which is right for first runs but means outdated
+    results can never be refreshed (new Hayabusa rules, updated YARA
+    ruleset, re-extraction wanted after a plugin upgrade...).
+
+    Relaunch = purge the OLD results for this source + task type, reset
+    the task row, re-dispatch the job. The Celery worker re-indexes with
+    the SAME stable document ids, so the Meili index converges to the
+    fresh state (no duplicates) — the purge is what removes stale docs
+    that no longer exist in the new run.
+    ADMIN/ANALYST only: it silently DELETES existing analysis results.
+    """
+    permission_classes = BaseApiView.permission_classes + [IsAdminOrAnalyst]
+
+    def post(self, request, id_source, task_type):
+        if task_type not in ALLOWED_RELAUNCH:
+            return self.bad_request(
+                f"'{task_type}' is not a relaunchable analysis "
+                f"(allowed: {', '.join(sorted(ALLOWED_RELAUNCH))})"
+            )
+        src = get_source_or_404(self, id_source)
+        if isinstance(src, Response):
+            return src
+
+        # Guard: never destroy data while a run for this type is in flight —
+        in_flight = Task.objects.filter(
+            task_src=src, task_type=task_type, task_status="PENDING"
+        ).exists()
+        if in_flight:
+            return Response(
+                {"detail": "A run of this analysis is already in progress."},
+                status=409,
+            )
+
+        # Purge + task-row reset + re-dispatch in one transaction.
+        from django.db import transaction
+        from back.meilisearch_engine import get_index
+        from back.filters import escape_filter_value
+        case = src.source_case  # noqa: F811 (single definition reused below)
+        index = get_index(case)
+        source_filter = f'source="{escape_filter_value(str(src.id_source))}"'
+
+        with transaction.atomic():
+            # 1) purge the derived rows the task OWNS for this source
+            if task_type == "regf":
+                Registry.objects.filter(reg_source=src).delete()
+            elif task_type == "timeline":
+                Timeline.objects.filter(timeline_src=src).delete()
+            # hayabusa / timeline_fs are Meili-only (no derived DB rows)
+
+            # 2) reset the task row (or create it) BEFORE dispatch, so the
+            # worker's before_start sees its own PENDING row with this id
+            task = Task.objects.filter(task_src=src, task_type=task_type).first()
+            if task is not None:
+                task.task_status = "PENDING"
+                task.save(update_fields=["task_status"])
+            else:
+                task = Task(
+                    task_src=src, task_case=case, task_type=task_type,
+                    task_status="PENDING",
+                )
+                task.save()
+
+            # 3) purge the old Meili docs of this analysis for this source —
+            # synchronous and BEFORE dispatch: the worker re-pushes with the
+            # SAME stable ids (upsert), the purge removes stale docs that
+            # disappeared from the new run. External system: outside the
+            # txn on purpose; a leftover on failure is harmless (overwritten
+            # by the incoming run).
+            plugin_label = task_type if task_type != "timeline_fs" else "timeline_fs"
+            try:
+                index.delete_documents(
+                    filter=f'{source_filter} AND plugin = "{escape_filter_value(plugin_label)}"'
+                )
+            except Exception:
+                logger.warning(
+                    "Meili purge failed before relaunch of %s on source %s",
+                    task_type, id_source, exc_info=True,
+                )
+
+            # 4) re-dispatch the dedicated task (registry key == task_type).
+            # Broker down → DON'T 500: the row is PENDING, the reconcile
+            # sweep will re-enqueue it (that's what reconcile_tasks is for).
+            from task.registry import get_task as _registered_task
+            celery_task = _registered_task(task_type)
+            if celery_task is None:
+                return self.bad_request(f"No task registered for '{task_type}'")
+            params = {
+                "task_source": str(src.id_source),
+                "task_case": str(case.id_case),
+                "task_type": task_type,
+                "task_status": "PENDING",
+            }
+            try:
+                celery_task.apply_async([params], task_id=str(task.id_task))
+            except Exception:
+                logger.warning(
+                    "Broker unavailable: relaunch of %s on source %s stays "
+                    "PENDING and will be re-enqueued by reconcile_tasks",
+                    task_type, id_source, exc_info=True,
+                )
+
+        audit_from_request(
+            AuditLog.Action.TASK_LAUNCH, request,
+            target=f"source={id_source};analysis={task_type};mode=relaunch",
+            detail={"case": str(case.id_case),
+                    "purged": task_type != "timeline_fs"},
+        )
+        return Response({
+            "detail": f"Relaunch of {task_type} started",
+            "id_task": str(task.id_task),
+            "task_status": "PENDING",
+        })
 
 
 class SourceTasks(BaseApiView):

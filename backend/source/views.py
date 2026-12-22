@@ -44,7 +44,7 @@ from source.views_files import (  # noqa: F401
 from source.views_analysis import (  # noqa: F401
     SourceHayabusa, SourceTimeline, SourceYara, SourceYaras,
     SourceRegistryRun, SourceArtefact, SourceTasks, SourceTasksStatus,
-    SourceTask,
+    SourceTask, SourceTaskRelaunch,
 )
 from source.views_registry import (  # noqa: F401
     SourceRegistry, SourceRegistrySize, SourceRegistryKeys,
