@@ -1,11 +1,41 @@
 // frontend/src/components/source/plugins.tsx
 'use client'
 import * as React from 'react';
-import { Alert, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Grid, Stack, Typography } from '@mui/material';
+import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Grid, Stack, Typography } from '@mui/material';
 import { DialogProps } from '@toolpad/core/useDialogs';
 import Plugin from './plugin';
 import { useSessionStorageState, useNotifications } from '@toolpad/core';
 import { artefactAPI } from '../api/api';
+import { taxonomyFor, classifyPlugin, OTHER_CATEGORY, type CategoryDef } from './pluginTaxonomy';
+import LanIcon from '@mui/icons-material/Lan';
+import PlayArrowIcon from '@mui/icons-material/PlayArrow';
+import AccountTreeIcon from '@mui/icons-material/AccountTree';
+import FolderIcon from '@mui/icons-material/Folder';
+import PersonIcon from '@mui/icons-material/Person';
+import LanguageIcon from '@mui/icons-material/Language';
+import KeyIcon from '@mui/icons-material/Key';
+import SecurityIcon from '@mui/icons-material/Security';
+import MemoryIcon from '@mui/icons-material/Memory';
+import Inventory2Icon from '@mui/icons-material/Inventory2';
+import HelpOutlineIcon from '@mui/icons-material/HelpOutline';
+
+/** Icons per category id — kept here so pluginTaxonomy.ts stays a pure,
+ *  testable module with no MUI dependency. */
+const CATEGORY_ICONS: Record<string, React.ReactNode> = {
+    network: <LanIcon />,
+    execution: <PlayArrowIcon />,
+    registry: <AccountTreeIcon />,
+    files: <FolderIcon />,
+    user_activity: <PersonIcon />,
+    browser: <LanguageIcon />,
+    credentials: <KeyIcon />,
+    malware: <SecurityIcon />,
+    system: <MemoryIcon />,
+    packages: <Inventory2Icon />,
+    crypto: <KeyIcon />,
+    applications: <Inventory2Icon />,
+    other: <HelpOutlineIcon />,
+};
 
 const plugins_not_to_show_list = [
     'mft.timeline','yara','mft','activity','os','ips','hostname','version','architecture','mft.records',
@@ -90,6 +120,25 @@ export default function Plugins({payload, open, onClose}: DialogProps<any>){
         }
     }
 
+    // TAXONOMY: group the plugins by OS-aware category (network, execution,
+    // registry…). "Other" always renders last so nothing is hidden.
+    const grouped = React.useMemo(() => {
+        const taxonomy = taxonomyFor(source?.source_os)
+        const buckets = new Map<string, { cat: CategoryDef | typeof OTHER_CATEGORY; plugins: any[] }>()
+        visiblePlugins.forEach(p => {
+            const catId = classifyPlugin(p, taxonomy)
+            const cat = catId === 'other' ? OTHER_CATEGORY : taxonomy[catId]
+            if (!buckets.has(catId)) buckets.set(catId, { cat, plugins: [] })
+            buckets.get(catId)!.plugins.push(p)
+        })
+        const ordered = [...buckets.entries()].sort(([, a], [, b]) =>
+            a.cat.label.localeCompare(b.cat.label))
+        // force "Other" last
+        ordered.sort(([ida], [idb]) =>
+            Number(ida === 'other') - Number(idb === 'other'))
+        return ordered.map(([, v]) => v)
+    }, [visiblePlugins, source?.source_os])
+
   return(
     <Dialog fullWidth open={open} onClose={() => onClose()} maxWidth='xl'>
       <DialogTitle>
@@ -104,18 +153,23 @@ export default function Plugins({payload, open, onClose}: DialogProps<any>){
       <DialogContent>
         {!source
             ? <Alert severity="warning">Source not found in the current session. Re-open the sources page.</Alert>
-            : <Grid container rowSpacing={1} columnSpacing={{xs: 1, sm: 2, md: 3}}>
-                {
-                    visiblePlugins.map((plugin: any) => (
-                        // FIX: missing key prop (React reconciliation warning +
-                        // unstable identity on re-render)
-                        <Grid size={{ xs: 12, sm: 6, md: 4 }} key={plugin.name}>
-                            <Plugin source={source} plugin={plugin}
-                                    onStatusChange={(s: string) => handleStatusChange(plugin.name, s)}/>
-                        </Grid>
-                    ))
-                }
-              </Grid>
+            : grouped.map(({ cat, plugins }) => (
+                <Box key={cat.id} sx={{ mb: 3 }}>
+                    <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
+                        {CATEGORY_ICONS[cat.id] ?? CATEGORY_ICONS.other}
+                        <Typography variant="subtitle1" fontWeight={600}>{cat.label}</Typography>
+                        <Chip size="small" variant="outlined" label={plugins.length} />
+                    </Stack>
+                    <Grid container rowSpacing={1} columnSpacing={{ xs: 1, sm: 2, md: 3 }}>
+                        {plugins.map((plugin: any) => (
+                            <Grid size={{ xs: 12, sm: 6, md: 4 }} key={plugin.name}>
+                                <Plugin source={source} plugin={plugin}
+                                        onStatusChange={(s: string) => handleStatusChange(plugin.name, s)}/>
+                            </Grid>
+                        ))}
+                    </Grid>
+                </Box>
+            ))
         }
       </DialogContent>
       <DialogActions>
