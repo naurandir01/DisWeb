@@ -253,7 +253,9 @@ export default function YaraRules(props: any) {
         setError('')
         try {
             const res = await yaraAPI.getYaraRules()
-            setRules(res.data ?? [])
+            // BACKEND CONTRACT: the list endpoint returns a pagination
+            // envelope {total, offset, limit, rows} — rules live in .rows.
+            setRules(res.data?.rows ?? [])
         } catch (e: any) {
             setError(e?.response?.status === 403
                 ? 'Administrator or Analyst role required to check Yara rules.'

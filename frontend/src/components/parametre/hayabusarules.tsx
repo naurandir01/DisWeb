@@ -100,7 +100,9 @@ export default function HayabusaRules() {
             await checkRules();
         } catch (e: any) {
             const data = e?.response?.data;
-            const detail = data?.error || '';
+            // Backend error contract: structured payloads carry `error`
+            // (hayabusa operations) or `detail` (unified DRF handler).
+            const detail = data?.error || data?.detail || '';
             setError(detail
                 ? `Upload failed: ${detail}`
                 : (e?.response?.status === 403

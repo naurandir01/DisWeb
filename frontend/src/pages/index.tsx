@@ -89,7 +89,8 @@ export default function DashboardPage() {
     const fetchData = async () => {
       try {
         const res = await yaraAPI.getYaraRules()
-        if (!cancelled) setListYaraRules(JSON.stringify(res.data))
+        // BACKEND CONTRACT: pagination envelope {total, offset, limit, rows}.
+        if (!cancelled) setListYaraRules(JSON.stringify(res.data?.rows ?? []))
       } catch (e) {
         console.error("Error when getting the list of yara rule:", e)
       }
