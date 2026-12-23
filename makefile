@@ -22,6 +22,11 @@ up:
 down:
 	docker compose -f docker-compose.yml down
 
+.PHONY: clean
+clean:
+	docker compose -f docker-compose.yml down -v --remove-orphans
+	@echo "Containers stopped and volumes deleted (DB, Meili indexes, evidence uploads)."
+
 .PHONY: front
 front: build-front up
 
@@ -45,6 +50,7 @@ help:
 	@echo "  build-front - Build the frontend"
 	@echo "  up          - Start the project"
 	@echo "  down        - Stop the project"
+	@echo "  clean       - Stop containers AND delete volumes (destructive: DB, Meili, uploads)"
 	@echo "  front       - Build the frontend and start"
 	@echo "  back        - Build the backend and start"
 	@echo "  test        - Run the backend test suite (docker, SQLite)"
