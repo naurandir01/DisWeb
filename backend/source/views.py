@@ -144,6 +144,14 @@ class SourcesView(BaseApiView):
                 "sha256": source.source_hash_sha256,
             },
         )
+        # FEATURE: kick off the auto-launch analyses (currently: `users`)
+        # right after ingestion. Best-effort — failures logged, not raised.
+        try:
+            from source.autolaunch import autolaunch_plugins
+            autolaunched = autolaunch_plugins(source)
+        except Exception:
+            logger.exception("autolaunch dispatch failed (source %s)", source.id_source)
+            autolaunched = []
         return Response({"id_source": str(source.id_source)}, status=201)
 
 

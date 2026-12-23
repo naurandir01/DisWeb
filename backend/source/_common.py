@@ -68,7 +68,18 @@ def get_task_or_launch(delay_fn, params, src):
             task.save()
             # Keep a pending result row so the reconcile sweep can find the
             # task even if the broker send fails right after (no message).
-            delay_fn.apply_async([params], task_id=str(task_id))
+            # RELIABILITY (broker down): a failed apply_async must NOT
+            # destroy the row — the reconcile sweep re-enqueues PENDING rows
+            # with no celery result. The failure is logged, not raised.
+            try:
+                delay_fn.apply_async([params], task_id=str(task_id))
+            except Exception:
+                import logging
+                logging.getLogger(__name__).warning(
+                    "Broker unavailable: task %s (%s) stays PENDING and will "
+                    "be re-enqueued by reconcile_tasks",
+                    task_id, params.get("task_type"), exc_info=True,
+                )
             return task
 
 

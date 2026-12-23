@@ -357,3 +357,48 @@ class RelaunchTests(TestCase):
         Profile.objects.create(user=viewer, role="VIEWER")
         res = self._post("timeline", user=viewer)
         self.assertIn(res.status_code, (403, 401))
+
+
+class AutoLaunchTests(TestCase):
+    """Auto-launch of plugins after source ingestion (currently `users`)."""
+
+    def setUp(self):
+        self.case = Case.objects.create(case_name="AL")
+        self.src = Source.objects.create(
+            source_name="d", source_case=self.case,
+            source_plugins=[{"name": "users", "output": "records", "doc": ""}],
+        )
+
+    def test_declared_plugin_gets_a_pending_task(self):
+        from source.autolaunch import autolaunch_plugins
+        launched = autolaunch_plugins(self.src)
+        self.assertEqual(launched, ["users"])
+        self.assertEqual(Task.objects.get(
+            task_src=self.src, task_type="users").task_status, "PENDING")
+
+    def test_plugin_not_declared_is_skipped(self):
+        # No source_plugins at all: nothing may be launched (the task could
+        # never succeed on this evidence).
+        from source.autolaunch import autolaunch_plugins
+        self.src.source_plugins = []
+        self.src.save()
+        self.assertEqual(autolaunch_plugins(self.src), [])
+        self.assertFalse(Task.objects.filter(task_src=self.src).exists())
+
+    def test_idempotent_no_double_dispatch(self):
+        from source.autolaunch import autolaunch_plugins
+        autolaunch_plugins(self.src)
+        autolaunch_plugins(self.src)
+        self.assertEqual(
+            Task.objects.filter(task_src=self.src, task_type="users").count(), 1)
+
+    def test_never_raises(self):
+        from source.autolaunch import autolaunch_plugins
+        # A dispatch explosion must not propagate into ingestion.
+        with mock.patch("source._common.get_task_or_launch",
+                        side_effect=RuntimeError("boom")):
+            try:
+                autolaunch_plugins(self.src)
+            except Exception:
+                self.fail("autolaunch_plugins raised")
+
