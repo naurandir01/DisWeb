@@ -4,7 +4,7 @@ import * as React from 'react';
 import { useSessionStorageState, useNotifications, useDialogs, PageContainer } from '@toolpad/core';
 import { Alert, Box, Button, Chip, Stack, Typography } from '@mui/material';
 import { DataGrid, GridActionsCellItem, GridColDef, GridRowId } from '@mui/x-data-grid';
-import { Delete, ManageSearch, FileUpload } from '@mui/icons-material';
+import { Delete, FileUpload } from '@mui/icons-material';
 import API from '../components/api/axios'
 import { caseAPI } from '../components/api/api';
 import useIsAdmin from '../components/api/useIsAdmin';
@@ -129,15 +129,6 @@ export default function IOC() {
               key={'delete-ioc'}
             />]
           : []),
-        // PENDING component: pivot toward enrichment (VirusTotal/OpenCTI)
-        <GridActionsCellItem
-          icon={<ManageSearch/>}
-          label='Investigate'
-          onClick={() => notification.show(
-            'IOC investigation (VirusTotal/OpenCTI lookup) is coming soon',
-            { autoHideDuration: 3000, severity: 'info' })}
-          key={'investigate-ioc'}
-        />,
       ],
     },
   ]

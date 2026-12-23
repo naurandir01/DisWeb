@@ -85,6 +85,7 @@ export const caseAPI = {
 
 export const sourceAPI = {
     getSource : (id_source:any) => api.get(`/sources/${id_source}/`),
+    getSources : () => api.get('/sources/'),
     deleteSource : (id_source:any) => api.delete(`/sources/${id_source}/`),
     addSource : (data:FormData) => api.post('/sources/',data,{headers:{'Content-Type':'multipart/form-data'}}),
 }

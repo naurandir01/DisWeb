@@ -17,6 +17,7 @@ import Yara from './pages/yara';
 import Audit from './pages/audit';
 import UsersPage from './pages/users';
 import TasksPage from './pages/tasks';
+import ErrorBoundary from './components/errorboundary';
 
 const router = createBrowserRouter([
   {
@@ -86,6 +87,8 @@ const router = createBrowserRouter([
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode >
-      <RouterProvider router={router} />
+      <ErrorBoundary fullscreen>
+        <RouterProvider router={router} />
+      </ErrorBoundary>
   </React.StrictMode>,
 );

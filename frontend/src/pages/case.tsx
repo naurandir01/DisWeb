@@ -199,11 +199,12 @@ export default function CasPage() {
                     >
                       <CardContent sx={{pb: '12px !important'}}>
                         <Stack direction="row" spacing={1.5} alignItems="center">
-                          <Box sx={{flexShrink: 0}}>
-                            {src.source_os === 'linux' && <FaLinux size={28} color="#3b82f6"/>}
-                            {src.source_os === 'macos' && <FaApple size={28} color="#111"/>}
+                          <Box sx={{flexShrink: 0, color: 'info.main', '& svg': {display: 'block'}}}>
+                            {/* DARK MODE: palette-based OS color instead of hardcoded hex */}
+                            {src.source_os === 'linux' && <FaLinux size={28} />}
+                            {src.source_os === 'macos' && <span style={{color:'inherit'}}><FaApple size={28}/></span>}
                             {src.source_os !== 'linux' && src.source_os !== 'macos' &&
-                              <FaWindows size={28} color="#0078d4"/>}
+                              <FaWindows size={28} />}
                           </Box>
                           <Box sx={{minWidth: 0, flexGrow: 1}}>
                             <Typography variant="subtitle2" noWrap>

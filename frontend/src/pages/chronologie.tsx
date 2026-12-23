@@ -7,6 +7,7 @@ import { FilterAltOff } from '@mui/icons-material';
 import { useSessionStorageState } from '@toolpad/core';
 import ChronologieGraph from '../components/chronologie/chronologieGraph';
 import { PageContainer } from '@toolpad/core';
+import ErrorBoundary from '../components/errorboundary';
 
 export default function Chronologie(){
     const [currentTimeStampGlobal, setCurrentTimeStampGlobal] = React.useState<string>('')
@@ -65,11 +66,13 @@ export default function Chronologie(){
                         />
                     </Grid>
                     <Grid size={12}>
-                        <ChronologieDataGrid
-                            currentTimeStampGlobal={currentTimeStampGlobal}
-                            onClearTimeStampGlobal={() => setCurrentTimeStampGlobal('')}
-                            selectedSource={selectedSource}
-                        />
+                        <ErrorBoundary>
+                            <ChronologieDataGrid
+                                currentTimeStampGlobal={currentTimeStampGlobal}
+                                onClearTimeStampGlobal={() => setCurrentTimeStampGlobal('')}
+                                selectedSource={selectedSource}
+                            />
+                        </ErrorBoundary>
                     </Grid>
                 </Grid>
             </PageContainer>

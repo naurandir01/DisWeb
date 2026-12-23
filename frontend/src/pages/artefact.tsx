@@ -6,6 +6,7 @@ import * as React from 'react';
 import { FaLinux, FaWindows } from "react-icons/fa";
 import { ExpandMore } from '@mui/icons-material';
 import Artefact from '../components/artefact/artefact';
+import ErrorBoundary from '../components/errorboundary';
 
 export default function Artefacts(){
     const [listSources,setListSources] = useSessionStorageState('listsources','[]')
@@ -76,7 +77,12 @@ export default function Artefacts(){
                                         </Stack>
                                     </AccordionSummary>
                                     <AccordionDetails>
-                                        <Artefact source={src}/>
+                                        {/* Each source's artefact panel is
+                                        independently error-bounded: a bad
+                                        payload kills one accordion, not the page. */}
+                                        <ErrorBoundary>
+                                            <Artefact source={src}/>
+                                        </ErrorBoundary>
                                     </AccordionDetails>
                                 </Accordion>
                             </Grid>

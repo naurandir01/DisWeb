@@ -109,22 +109,3 @@ class IocTypeView(BaseApiView):
         IOCType.objects.filter(id_ioctype=id_ioctype).delete()
         return Response({"detail": "IOC type deleted"})
 
-
-class IocOpenCTI(BaseApiView):
-    """Permet de recuperer le détail d'un IOC contenue dans une instance OPENCTI
-
-    TODO: à implémenter. Répond explicitement "Not implemented" au lieu
-    de renvoyer des données internes non pertinentes.
-    """
-    def get(self, request, ioc):
-        return Response({"detail": "Not implemented yet"}, status=501)
-
-
-class IocIRISWEB(BaseApiView):
-    """Permet d'envoyer un IOC vers une instance IRISWEB
-
-    TODO: à implémenter. Répond explicitement "Not implemented" au lieu
-    de renvoyer des données internes non pertinentes.
-    """
-    def post(self, request, ioc):
-        return Response({"detail": "Not implemented yet"}, status=501)

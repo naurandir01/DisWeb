@@ -2,8 +2,6 @@
 import { Grid } from '@mui/material';
 import * as React from 'react';
 import IocTypes from '../components/parametre/ioctype';
-import IrisWeb from '../components/parametre/irisweb';
-import OpenCti from '../components/parametre/opencti';
 import YaraRules from '../components/parametre/yararules';
 import HayabusaRules from '../components/parametre/hayabusarules';
 import IntegritySettingsPanel from '../components/parametre/integritysettings';
@@ -26,12 +24,9 @@ export default function Parametres(props: any){
                     <Grid size={12}>
                         <HayabusaRules/>
                     </Grid>
-                    <Grid size={12}>
-                        <IrisWeb/>
-                    </Grid>
-                    <Grid size={12}>
-                        <OpenCti/>
-                    </Grid>
+                    {/* STUB PURGE: IrisWeb/OpenCti panels removed — the
+                    backend views were unrouted 501 stubs. Re-add here
+                    alongside real connectors when they land. */}
                 </Grid>
             </PageContainer>
 

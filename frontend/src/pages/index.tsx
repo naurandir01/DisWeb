@@ -7,7 +7,7 @@ import {
 } from '@mui/icons-material';
 import { useSessionStorageState, PageContainer } from '@toolpad/core';
 import { useNavigate } from 'react-router';
-import { caseAPI, iocAPI, yaraAPI } from '../components/api/api';
+import { caseAPI, iocAPI, yaraAPI, sourceAPI } from '../components/api/api';
 
 interface StatCardProps {
   label: string;
@@ -50,7 +50,9 @@ export default function DashboardPage() {
   const [listCas, setListCas] = useSessionStorageState('listeCas', '[]')
   const [listIocType, setListIocType] = useSessionStorageState('listioctype', '[]')
   const [listYaraRules, setListYaraRules] = useSessionStorageState('listyararules', '[]')
-  const [listSources] = useSessionStorageState('listsources', '[]')
+  // RELIABILITY (#10): listsources was only written by the Sources page, so
+  // landing directly on '/' showed stale counters. Refetch at mount.
+  const [listSources, setListSources] = useSessionStorageState('listsources', '[]')
   const [currentCas] = useSessionStorageState('cas', '')
   const [error, setError] = React.useState<string | null>(null)
   const navigate = useNavigate()
@@ -67,6 +69,16 @@ export default function DashboardPage() {
       }
     }
     fetchData()
+    return () => { cancelled = true }
+  }, [])
+
+  React.useEffect(() => {
+    let cancelled = false
+    sourceAPI.getSources().then((res: any) => {
+      if (!cancelled) setListSources(JSON.stringify(res.data))
+    }).catch((e: any) => {
+      console.error("Error when getting the list of sources:", e)
+    })
     return () => { cancelled = true }
   }, [])
 
