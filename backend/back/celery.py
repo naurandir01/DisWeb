@@ -31,4 +31,4 @@ app.autodiscover_tasks()
 # is a non-standard module name (chosen to keep periodic integrity separate
 # from the heavy analysis tasks): register it explicitly or the worker
 # rejects its messages with "Received unregistered task".
-app.conf.imports = ("task.integrity_tasks",)
+app.conf.imports = ("task.integrity_tasks", "source.ingest_tasks")
