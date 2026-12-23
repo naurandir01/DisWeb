@@ -120,12 +120,6 @@ export default function Prefetch(props: any) {
                         density="compact"
                         showToolbar
                         slotProps={{ toolbar: { showQuickFilter: true } }}
-                        initialState={{
-                            filter: {
-                                filterItems: [],
-                                quickFilterValues: [],
-                            },
-                        }}
                         sx={{ maxHeight: 360 }}
                     />
                     <Typography variant="caption" color="text.disabled">
