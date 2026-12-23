@@ -118,7 +118,15 @@ export default function Prefetch(props: any) {
                         autoHeight
                         hideFooter
                         density="compact"
-                        disableColumnMenu
+                        showToolbar
+                        slotProps={{ toolbar: { showQuickFilter: true } }}
+                        initialState={{
+                            filter: {
+                                filterItems: [],
+                                quickFilterValues: [],
+                            },
+                        }}
+                        sx={{ maxHeight: 360 }}
                     />
                     <Typography variant="caption" color="text.disabled">
                         Timestamp = most recent execution of this prefetch entry; run-by-run
