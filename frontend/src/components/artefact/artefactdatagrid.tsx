@@ -11,6 +11,10 @@ import { artefactAPI } from '../api/api';
 import { useTaskStatus } from '../parametre/usetaskstatus';
 import ViewColumnIcon from '@mui/icons-material/ViewColumn';
 import FilterListIcon from '@mui/icons-material/FilterList';
+import PlayArrowIcon from '@mui/icons-material/PlayArrow';
+import ReplayIcon from '@mui/icons-material/Replay';
+import { Button } from '@mui/material';
+import { useNotifications } from '@toolpad/core';
 import Badge from '@mui/material/Badge';
 
 // Human-readable headers for common Dissect plugin field names.
@@ -100,6 +104,9 @@ function ConvertOperator(filterModel: GridFilterModel): string {
 export default function ArtefactDataGrid(props: any){
     const [source] = React.useState(props.source)
     const [searchQuery,setSearchQuery] = React.useState<any[]>([])
+    const notification = useNotifications()
+    const [isLaunching, setIsLaunching] = React.useState(false)
+    const [isRelaunching, setIsRelaunching] = React.useState(false)
 
     // PHASE 2: push-first task status via the shared hook — no polling loop
     // while the WebSocket is up; the grid auto-reloads when the analysis ends
@@ -122,6 +129,46 @@ export default function ArtefactDataGrid(props: any){
     const [isLoading, setIsLoading] = React.useState(false)
     const [error, setError] = React.useState<string|null>(null)
     const [refreshTick, setRefreshTick] = React.useState(0)
+
+    // Launch (first run) via the same GET the Plugins dialog uses; Re-run
+    // goes through the relaunch endpoint (purge + fresh dispatch, 409-safe).
+    // Defined after useTaskStatus so taskStatus exists at closure time.
+    const launch = async () => {
+        if (taskStatus === 'PENDING' || taskStatus === 'SUCCESS' || isLaunching) return
+        setIsLaunching(true)
+        try {
+            await artefactAPI.runSourceArtefactPlugin(source.id_source, props.artefact.name)
+            notification.show(`"${props.artefact.name}" launched`,
+                { autoHideDuration: 3000, severity: 'success' })
+        } catch (e: any) {
+            const detail = e?.response?.data?.detail
+            notification.show(detail ?? `Failed to launch "${props.artefact.name}"`,
+                { autoHideDuration: 4000, severity: 'error' })
+        } finally {
+            setIsLaunching(false)
+        }
+    }
+
+    const relaunch = async () => {
+        if (isRelaunching || isLaunching) return
+        setIsRelaunching(true)
+        try {
+            await artefactAPI.relaunchPlugin(source.id_source, props.artefact.name)
+            notification.show(`Relaunch of "${props.artefact.name}" started`,
+                { autoHideDuration: 3000, severity: 'info' })
+        } catch (e: any) {
+            if (e?.response?.status === 409) {
+                notification.show('A run is already in progress',
+                    { autoHideDuration: 3000, severity: 'warning' })
+            } else {
+                const detail = e?.response?.data?.detail
+                notification.show(detail ?? `Failed to relaunch "${props.artefact.name}"`,
+                    { autoHideDuration: 4000, severity: 'error' })
+            }
+        } finally {
+            setIsRelaunching(false)
+        }
+    }
 
     // Columns are generated once from the first page of results
     React.useEffect(()=>{
@@ -205,6 +252,26 @@ export default function ArtefactDataGrid(props: any){
                         :
                         null
                 }
+                <Divider orientation="vertical" flexItem sx={{mx:1}}/>
+                {/* Launch / Re-run controls — parity with the Plugins dialog */}
+                {taskStatus !== 'SUCCESS' && (
+                    <Tooltip title={taskStatus === 'FAILED' ? 'Retry the analysis' : 'Run the analysis'}>
+                        <span>
+                            <ToolbarButton onClick={launch} disabled={taskStatus === 'PENDING' || isLaunching || isRelaunching}>
+                                {isLaunching ? <CircularProgress size={14}/> : <PlayArrowIcon fontSize="small"/>}
+                                {taskStatus === 'FAILED' ? 'Retry' : 'Run'}
+                            </ToolbarButton>
+                        </span>
+                    </Tooltip>
+                )}
+                <Tooltip title="Discard existing results and run again">
+                    <span>
+                        <ToolbarButton onClick={relaunch} disabled={taskStatus === 'PENDING' || isLaunching || isRelaunching}>
+                            {isRelaunching ? <CircularProgress size={14}/> : <ReplayIcon fontSize="small"/>}
+                            Re-run
+                        </ToolbarButton>
+                    </span>
+                </Tooltip>
                 <Divider orientation="vertical" flexItem sx={{mx:1}}/>
                 <Tooltip title="Columns">
                     <ColumnsPanelTrigger render={<ToolbarButton/>}>
