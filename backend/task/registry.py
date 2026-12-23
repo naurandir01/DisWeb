@@ -17,6 +17,8 @@ TASK_REGISTRY = {
     "timeline": tasks.source_timeline,
     "timeline_fs": tasks.source_timeline_fs,
     "directory": tasks.source_directory,
+    # dedicated analysis: CAPA static analysis of a PE chosen by the analyst
+    "capa": tasks.source_capa,
     # generic plugin runner (all plugins without a dedicated task)
     "plugin": tasks.source_plugin,
 }

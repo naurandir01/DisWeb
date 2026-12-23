@@ -7,6 +7,7 @@ import * as React from 'react';
 import ArtefactDataGrid from './artefactdatagrid';
 import Prefetch from './prefetch';
 import Hayabusa from './hayabusa';
+import Capa from './capa';
 import Registry from './registry';
 import SruNetwork from './srunetwork';
 import Events from './event';
@@ -114,6 +115,13 @@ export default function Artefact(props: any){
                                 : null
                         }
                         {
+                            // CAPA is not a Dissect plugin: dedicated tab on
+                            // every source (samples can come from any evidence)
+                            (!tabSearch || 'capa'.includes(tabSearch.toLowerCase()))
+                                ? <Tab label='capa' value={'capa'} key={source.source_name+'-capa'}/>
+                                : null
+                        }
+                        {
                             visiblePlugins.length === 0 && (!source.source_os || !source.source_os.startsWith('win')) &&
                             <Typography variant="caption" color="text.secondary" sx={{p:2}}>No plugin matches “{tabSearch}”</Typography>
                         }
@@ -145,6 +153,12 @@ export default function Artefact(props: any){
                     source.source_os == 'windows' && visitedTabs.has('hayabusa') ?
                         <TabPanel value={'hayabusa'} key={'hayabusa'} sx={{width:'95%', height:'100%', overflow:'auto', p:1.5}}>
                             <Hayabusa source={props.source}/>
+                        </TabPanel>:null
+                }
+                {
+                    visitedTabs.has('capa') ?
+                        <TabPanel value={'capa'} key={'capa'} sx={{width:'95%', height:'100%', overflow:'auto', p:1.5}}>
+                            <Capa source={props.source}/>
                         </TabPanel>:null
                 }
                 {

@@ -113,6 +113,11 @@ export const taskAPI = {
     // Global task list (all sources/cases) — GET /api/tasks/?limit=200
     getTasks: (limit = 200) => api.get(`/tasks/`, { params: { limit } }),
     getTask: (id_task:any) => api.get(`/tasks/${id_task}/`),
+    // CAPA static analysis (Mandiant) — one PE at a time
+    launchCapa: (id_source:any, file_path:string) =>
+        api.post(`/sources/${id_source}/capa/launch`, { file_path }),
+    capaResults: (id_source:any, params?:{q?:string,file_path?:string,offset?:number,limit?:number}) =>
+        api.get(`/sources/${id_source}/capa/results`, { params }),
 }
 
 export const fsAPI = {
@@ -176,6 +181,16 @@ export const settingsAPI = {
     getIntegrityAudits : (limit:number=50) => api.get(`/audit/?action=SOURCE_HASH_VERIFY&limit=${limit}`),
     // Admin: inspect / update the Hayabusa rules directory
     getHayabusaRules : () => api.get('/settings/hayabusa/rules/'),
+    // Admin: inspect / update the CAPA installation (binary + rules)
+    getCapaStatus : () => api.get('/settings/capa/rules/'),
+    installCapaZip : (file: File) => {
+        const form = new FormData();
+        form.append('capa_zip', file);
+        return api.post('/settings/capa/rules/', form, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+            timeout: 300000, // a release zip is large; give the copy time
+        });
+    },
     updateHayabusaRules : () => api.post('/settings/hayabusa/rules/'),
     // Admin: install a Hayabusa release .zip (replaces external/hayabusa)
     uploadHayabusaZip : (file: File) => {
@@ -194,6 +209,15 @@ export interface HayabusaRulesStatus {
     git_head: string;
     version: string;
     rules_dir: string;
+}
+
+// CAPA (Mandiant) installation status — see backend/capa/engine.status()
+export interface CapaStatus {
+    binary_exists: boolean;
+    rules_exists: boolean;
+    rule_count: number;
+    version: string | null;
+    rules_version: string | null;
 }
 
 export interface YaraRule {

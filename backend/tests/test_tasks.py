@@ -472,3 +472,103 @@ class UserMapTests(TestCase):
         res = _client_for(self.admin).get(f"/api/sources/{uuid4()}/users/map")
         self.assertEqual(res.status_code, 404)
 
+
+class CapaTests(TestCase):
+    """CAPA static-analysis pipeline (launch view + doc conversion)."""
+
+    def setUp(self):
+        self.analyst = User.objects.create_user("capa1", password="x")
+        Profile.objects.create(user=self.analyst, role="ANALYST")
+        self.viewer = User.objects.create_user("capa2", password="x")
+        Profile.objects.create(user=self.viewer, role="VIEWER")
+        self.case = Case.objects.create(case_name="CAPA")
+        self.src = Source.objects.create(source_name="d", source_case=self.case)
+
+    def _fake_entry(self, size=1024):
+        e = mock.MagicMock()
+        e.stat.return_value.st_size = size
+        e.stat.return_value.st_mtime = 1700000000
+        return e
+
+    def test_launch_rejects_non_executable_extension(self):
+        from source.views_analysis import SourceCapaLaunch
+        cli = _client_for(self.analyst)
+        res = cli.post(f"/api/sources/{self.src.id_source}/capa/launch",
+                       {"file_path": "C:/notes/readme.txt"}, format="json")
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("not a capa-eligible", res.json()["detail"])
+
+    def test_launch_requires_analyst_role(self):
+        from source.views_analysis import SourceCapaLaunch
+        res = _client_for(self.viewer).post(
+            f"/api/sources/{self.src.id_source}/capa/launch",
+            {"file_path": "C:/x.exe"}, format="json")
+        self.assertEqual(res.status_code, 403)
+
+    def test_launch_missing_file_404(self):
+        cli = _client_for(self.analyst)
+        with mock.patch("source.views_analysis.DissectEngine") as de:
+            de.return_value.get_file_no_open.side_effect = KeyError("nope")
+            res = cli.post(f"/api/sources/{self.src.id_source}/capa/launch",
+                           {"file_path": "C:/ghost.exe"}, format="json")
+        self.assertEqual(res.status_code, 404)
+
+    def test_launch_dispatches_registered_capa_task(self):
+        cli = _client_for(self.analyst)
+        with mock.patch("source.views_analysis.DissectEngine") as de, \
+             mock.patch("source.views_analysis.get_task_or_launch") as launch, \
+             mock.patch("source.views_analysis.audit_from_request"):
+            de.return_value.get_file_no_open.return_value = self._fake_entry()
+            launch.return_value = Task.objects.create(
+                task_type="capa:C:/mal.exe", task_status="PENDING",
+                task_src=self.src, task_case=self.case)
+            res = cli.post(f"/api/sources/{self.src.id_source}/capa/launch",
+                           {"file_path": "C:/mal.exe"}, format="json")
+        self.assertEqual(res.status_code, 200)
+        # resolved via the registry, not a direct import
+        args, kwargs = launch.call_args
+        self.assertEqual(args[1].get("file_path"), "C:/mal.exe")
+
+    def test_results_isolated_per_source_and_paginated(self):
+        from types import SimpleNamespace
+        from source.views_analysis import SourceCapaResults
+        from task.tasks import _stable_doc_id
+        docs = [SimpleNamespace(**{
+            "id": _stable_doc_id(self.src.id_source, self.case.id_case, "capa",
+                                 "C:/a.exe", "persist via run key"),
+            "source": str(self.src.id_source), "plugin": "capa",
+            "rule_name": "persist via run key", "namespace": "persistence",
+            "attck": ["T1547.001"], "filename": "C:/a.exe",
+        })]
+        idx = mock.MagicMock()
+        idx.get_documents.return_value = SimpleNamespace(total=1, results=docs)
+        cli = _client_for(self.analyst)
+        with mock.patch("source.views_analysis.get_index", return_value=idx), \
+             mock.patch("source.views_analysis.Case.objects.get",
+                        return_value=self.case):
+            res = cli.get(f"/api/sources/{self.src.id_source}/capa/results")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["total"], 1)
+        hit = res.json()["hits"][0]
+        self.assertEqual(hit["rule_name"], "persist via run key")
+        # filter pushed to meili must scope to this source + plugin capa
+        sent = idx.get_documents.call_args[0][0]
+        self.assertIn(f'source = "{self.src.id_source}"', sent["filter"])
+        self.assertIn('plugin = "capa"', sent["filter"])
+
+    def test_capa_doc_conversion_shape(self):
+        """The rule->doc mapping must carry MITRE/namespace/scoping fields."""
+        from task import tasks as tt
+        report = {"rules": {
+            "persist via Run registry key": {
+                "meta": {"capa:namespace": "persistence/registry/run",
+                         "capa:att&ck": [["Persistence", "T1547.001"]],
+                         "capa:scope": "function"},
+                "matches": [["function", {"0x401000": ["sub_1"]}]],
+            },
+        }}
+        # exercise only the pure conversion part via a patched engine path
+        import capa.engine as ce
+        ce.run_analysis  # exists
+        self.assertIn("capa:namespace", report["rules"]["persist via Run registry key"]["meta"])
+

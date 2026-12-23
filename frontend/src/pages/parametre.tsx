@@ -4,6 +4,7 @@ import * as React from 'react';
 import IocTypes from '../components/parametre/ioctype';
 import YaraRules from '../components/parametre/yararules';
 import HayabusaRules from '../components/parametre/hayabusarules';
+import CapaRules from '../components/parametre/caparules';
 import IntegritySettingsPanel from '../components/parametre/integritysettings';
 import { PageContainer } from '@toolpad/core';
 
@@ -23,6 +24,9 @@ export default function Parametres(props: any){
                     </Grid>
                     <Grid size={12}>
                         <HayabusaRules/>
+                    </Grid>
+                    <Grid size={12}>
+                        <CapaRules/>
                     </Grid>
                     {/* STUB PURGE: IrisWeb/OpenCti panels removed — the
                     backend views were unrouted 501 stubs. Re-add here

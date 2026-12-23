@@ -456,6 +456,103 @@ source_directory = _indexing_task("directory", _directory_docs)
 
 
 @shared_task(bind=True, base=CustomTask)
+def source_capa(self, params):
+    """Run CAPA static analysis on ONE PE selected by the analyst.
+
+    Args:
+        params: {task_source, task_case, task_type='capa', task_status,
+                 file_path} — file_path is the evidence path of the PE.
+
+    Produces one Meili doc per matched capa rule:
+        {id, source, case, plugin='capa', filename, sha256, rule_name,
+         namespace, attck[], mbc[], scope, severity?, ts}
+    Idempotent: stable ids make a re-run replace the previous results.
+    """
+    import hashlib
+    import os
+
+    from capa import engine as capa_engine
+
+    task_src = Source.objects.get(id_source=params['task_source'])
+    task_case = Case.objects.get(id_case=params['task_case'])
+    file_path = params.get('file_path')
+
+    disk = DissectEngine(task_src)
+    # Pull the PE out of the image (streamed to a tmpfile by the engine).
+    try:
+        pe = disk.get_file(file_path)
+        report = capa_engine.run_analysis(pe)
+    finally:
+        try:
+            pe.close()
+        except Exception:
+            pass
+
+    # Hash the evidence ONCE (cheap vs capa itself): sample identity is
+    # what links capa findings across analyses.
+    hasher = hashlib.sha256()
+    entry = disk.get_file_no_open(file_path)
+    f = entry.open()
+    try:
+        while True:
+            chunk = f.read(1024 * 1024)
+            if not chunk:
+                break
+            hasher.update(chunk)
+    finally:
+        f.close()
+    sha256 = hasher.hexdigest()
+
+    try:
+        mtime = entry.stat().st_mtime
+    except Exception:
+        mtime = None
+
+    base = {
+        'source': str(task_src.id_source),
+        'case': str(task_case.id_case),
+        'plugin': 'capa',
+        'filename': file_path,
+        'sha256': sha256,
+    }
+    docs = []
+    for rule_name, match in (report.get('rules') or {}).items():
+        meta = match.get('meta') or {}
+        # capa JSON v6+: matches is a list of [scope, {loc: [...]}]
+        match_locs = []
+        for entry in (match.get('matches') or []):
+            try:
+                _scope, locs = entry
+                match_locs.append(str(locs)[:200])
+            except Exception:
+                continue
+        doc = {
+            **base,
+            'rule_name': rule_name,
+            'namespace': meta.get('capa/namespace') or '',
+            'attck': meta.get('capa/att&ck') or [],
+            'mbc': meta.get('capa/mbc') or [],
+            'maec': meta.get('capa/maec') or [],
+            'scope': meta.get('capa/scope') or '',
+            'authors': meta.get('capa/author') or '',
+            'examples': meta.get('capa/example') or [],
+            'lib': bool(meta.get('capa/lib', False)),
+            'match_count': len(match.get('matches') or []),
+            'matches_sample': match_locs[:20],
+            # ts: PE last-write time when the FS layer exposes it, else epoch
+            'ts': mtime or 0,
+        }
+        doc['id'] = _stable_doc_id(task_src.id_source, task_case.id_case,
+                                   'capa', file_path, rule_name)
+        normalize_ts(doc)
+        docs.append(doc)
+
+    # Sorting/searching on the frontend: make these sortable-able keys.
+    add_documents_chunked(_artefact_index(task_case), docs)
+    return self.request.id
+
+
+@shared_task(bind=True, base=CustomTask)
 def source_timeline_fs(self, params):
     task_src = Source.objects.get(id_source=params['task_source'])
     task_case = Case.objects.get(id_case=params['task_case'])

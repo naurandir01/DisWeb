@@ -81,6 +81,7 @@ INSTALLED_APPS = [
     "user.apps.UserConfig",
     "stix.apps.StixConfig",
     "hayabusa.apps.HayabusaConfig",
+    "capa.apps.CapaConfig",
     "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",

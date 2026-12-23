@@ -397,3 +397,112 @@ class SourceTask(BaseApiView):
             return Response({"task_status": task.task_status})
         except Task.DoesNotExist:
             return Response({"task_status": "NOT FOUND"})
+
+
+# ---------------------------------------------------------------------------
+# CAPA static analysis (Mandiant) — one PE at a time, analyst-triggered.
+# ---------------------------------------------------------------------------
+
+# Extensions capa makes sense on (Windows first; .NET/ELF accepted by the
+# engine itself — it autodetects format and errors out on garbage).
+CAPA_SAMPLE_EXTENSIONS = (".exe", ".dll", ".sys", ".scr", ".ocx", ".cpl",
+                          ".efi", ".so", ".elf", ".bin")
+
+
+class SourceCapaLaunch(BaseApiView):
+    """POST /sources/<id>/capa/launch — analyze one PE from the evidence."""
+
+    permission_classes = BaseApiView.permission_classes + [IsAdminOrAnalyst]
+
+    def post(self, request, id_source):
+        src = get_source_or_404(self, id_source)
+        if isinstance(src, Response):
+            return src
+
+        file_path = (request.data.get("file_path") or "").strip()
+        if not file_path:
+            return self.bad_request("file_path is required")
+        # Structural guard, not a sandbox: capa refuses garbage itself. The
+        # extension check only stops obvious mistakes from the file browser.
+        from pathlib import PurePosixPath
+        suffix = PurePosixPath(file_path).suffix.lower()
+        if suffix not in CAPA_SAMPLE_EXTENSIONS:
+            return self.bad_request(
+                f"'{suffix or 'no extension'}' is not a capa-eligible "
+                f"executable (allowed: {', '.join(CAPA_SAMPLE_EXTENSIONS)})")
+
+        # The sample must exist in the evidence (also confine lookups to the
+        # engine's FS layer — no host paths accepted).
+        disk = DissectEngine(src)
+        try:
+            entry = disk.get_file_no_open(file_path)
+            sample_size = entry.stat().st_size
+        except Exception:
+            return self.not_found("File not found in the evidence image")
+
+        # One capa task PER (source, file): the task_type keeps the path so
+        # the task panel can show which sample a run belongs to.
+        task_type = f"capa:{file_path}"
+        params = {
+            "task_source": str(src.id_source),
+            "task_case": str(src.source_case.id_case),
+            "task_type": "capa",
+            "task_status": "PENDING",
+            "file_path": file_path,
+        }
+        task = get_task_or_launch(_registered_task("capa"), params, src,
+                                  task_type=task_type)
+
+        audit_from_request(
+            AuditLog.Action.TASK_LAUNCH, request,
+            target=f"source={id_source};analysis=capa;file={file_path}",
+            detail={"case": str(src.source_case.id_case),
+                    "sample_size": sample_size},
+        )
+        return Response({
+            "detail": "CAPA analysis started",
+            "id_task": str(task.id_task),
+            "task_status": task.task_status,
+            "file_path": file_path,
+        })
+
+
+class SourceCapaResults(BaseApiView):
+    """GET /sources/<id>/capa/results — capa findings for this source."""
+
+    def get(self, request, id_source):
+        src = get_source_or_404(self, id_source)
+        if isinstance(src, Response):
+            return src
+
+        try:
+            offset = max(0, int(request.query_params.get("offset", "0")))
+            limit = min(max(1, int(request.query_params.get("limit", "200"))),
+                        MAX_MEILI_PAGE_SIZE)
+        except (TypeError, ValueError):
+            return self.bad_request("offset and limit must be integers")
+        q = request.query_params.get("q", "").strip()
+        file_path = request.query_params.get("file_path", "").strip()
+
+        case = Case.objects.get(id_case=src.source_case.id_case)
+        index = get_index(case)
+        source_f = f'source = "{escape_filter_value(str(src.id_source))}"'
+        plugin_f = 'plugin = "capa"'
+        if file_path:
+            plugin_f += f' AND filename = "{escape_filter_value(file_path)}"'
+        try:
+            res = index.get_documents({
+                "filter": f"{source_f} AND {plugin_f}",
+                "q": q or None,
+                "offset": offset,
+                "limit": limit,
+            })
+        except Exception:
+            logger.warning("capa results query failed for source %s",
+                           id_source, exc_info=True)
+            return Response({"total": 0, "hits": []})
+
+        return Response({
+            "total": getattr(res, "total", 0),
+            "hits": meili_records_to_dicts(res),
+        })
