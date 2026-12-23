@@ -163,22 +163,20 @@ export default function CasPage() {
               You can browse cases and select one for analysis. Case creation and deletion are administrator-only.
             </Alert>
           )}
-          <div style={{height: 'calc(100vh - 320px)', minHeight: 300}}>
-            <ResizableArea defaultHeight={window.innerHeight - 360} storageKey="grid-case-height"
-                           ariaLabel="Resize the cases grid">
-              <DataGrid
-                columns={case_colummn}
-                rows={cases}
-                getRowId={(row: any) => row.id_case}
-                onRowClick={onSelectCas}
-                loading={isLoading}
-                showToolbar
-                slotProps={{ toolbar: { showQuickFilter: true } }}
-                localeText={{ noRowsLabel: 'No case yet — create one to start an investigation' }}
-                initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
-              />
-            </ResizableArea>
-          </div>
+          <ResizableArea defaultHeight={window.innerHeight - 360} storageKey="grid-case-height"
+                         ariaLabel="Resize the cases grid">
+            <DataGrid
+              columns={case_colummn}
+              rows={cases}
+              getRowId={(row: any) => row.id_case}
+              onRowClick={onSelectCas}
+              loading={isLoading}
+              showToolbar
+              slotProps={{ toolbar: { showQuickFilter: true } }}
+              localeText={{ noRowsLabel: 'No case yet — create one to start an investigation' }}
+              initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
+            />
+          </ResizableArea>
           {sources.length > 0 && (
             <Stack sx={{mt: 2}} spacing={1}>
               <Stack direction="row" spacing={1} alignItems="center">
