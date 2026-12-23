@@ -74,6 +74,7 @@ class SourcesView(BaseApiView):
             "id_source", "source_name", "source_type", "source_path",
             "source_version", "source_os", "source_case",
             "source_hash_sha256", "source_hash_verified_at",
+            "source_state", "source_error",
         ))
         return Response(rows)
 
@@ -100,39 +101,24 @@ class SourcesView(BaseApiView):
         try:
             crypt_params["key_type"] = request.POST["crypt_key_type"]
             crypt_params["value"] = request.POST["crypt_key_value"]
-            disk = DissectEngine(
-                path=src_path,
-                key_type=crypt_params["key_type"],
-                key_value=crypt_params["value"],
-            )
-        except Exception:
-            # NOTE: a wrong passphrase previously became an INVISIBLE
-            # fallback to an unencrypted open — a wrong key was
-            # indistinguishable from an unencrypted disk. Logged now so the
-            # analyst sees why their key was not applied.
-            logger.warning(
-                "Opening %s with the supplied decryption key failed; "
-                "retrying without key (unencrypted read)", src_path,
-                exc_info=True,
-            )
-            disk = DissectEngine(path=src_path)
+        except KeyError:
+            crypt_params = {"key_type": None, "value": None}
+        # Normalise the encrypted-no-key case (front sends empty strings)
+        if not crypt_params["key_type"]:
+            crypt_params = {"key_type": None, "value": None}
 
+        # ASYNC INGESTION (timeout fix): the heavy work — opening the image,
+        # enumerating plugins, hashing GB of evidence — used to run INSIDE
+        # this request and blew every proxy/watchdog timeout. The row is
+        # created now (state REGISTERING) and a Celery task completes it;
+        # the caller gets the id immediately (201) and polls GET /sources.
         source = Source(
-            source_name=disk.target.name,
+            source_name=None,
             source_path=src_path,
             source_type=src_path.split(".")[-1],
-            source_version=disk.target.version,
-            source_os=disk.target.os,
             source_case=src_case,
-            source_plugins=disk.get_plugins(),
             source_key=crypt_params,
         )
-        # Integrity (sprint 3): hash the evidence at ingestion. A failure
-        # must not block the ingestion but must leave a visible trace.
-        try:
-            source.source_hash_sha256 = compute_source_sha256(src_path)
-        except Exception:
-            source.source_hash_sha256 = None
         source.save()
 
         audit_from_request(
@@ -141,18 +127,30 @@ class SourcesView(BaseApiView):
             detail={
                 "case": str(src_case.id_case),
                 "path": src_path,
-                "sha256": source.source_hash_sha256,
+                "sha256": None,
             },
         )
-        # FEATURE: kick off the auto-launch analyses (currently: `users`)
-        # right after ingestion. Best-effort — failures logged, not raised.
+        # Dispatch the ingestion task; broker down → the row stays
+        # REGISTERING forever. That must not 500: tell the caller the
+        # ingestion is queued-but-stuck and let ops reconcile.
+        from source.ingest_tasks import ingest_source
         try:
-            from source.autolaunch import autolaunch_plugins
-            autolaunched = autolaunch_plugins(source)
+            ingest_source.apply_async(
+                [str(source.id_source), src_path, crypt_params],
+                task_id=str(uuid.uuid4()),
+            )
         except Exception:
-            logger.exception("autolaunch dispatch failed (source %s)", source.id_source)
-            autolaunched = []
-        return Response({"id_source": str(source.id_source)}, status=201)
+            logger.exception("Failed to enqueue ingestion for %s", source.id_source)
+            Source.objects.filter(id_source=source.id_source).update(
+                source_state=Source.SourceState.FAILED,
+                source_error="Ingestion queue unavailable — contact an administrator",
+            )
+
+        return Response(
+            {"id_source": str(source.id_source),
+             "source_state": source.source_state},
+            status=201,
+        )
 
 
 class SourceView(BaseApiView):

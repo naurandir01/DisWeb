@@ -207,9 +207,12 @@ export default function CasPage() {
                           </Box>
                           <Box sx={{minWidth: 0, flexGrow: 1}}>
                             <Typography variant="subtitle2" noWrap>
-                              {src.source_name ?? 'Unnamed source'}
+                              {src.source_name ?? src.source_path?.split('/').pop() ?? '(ingesting…)'}
                             </Typography>
                             <Stack direction="row" spacing={0.5} alignItems="center" useFlexGap>
+                              {src.source_state === 'REGISTERING'
+                                ? <Chip size="small" color="info" variant="outlined" label="Ingesting…"/>
+                                : <>
                               {src.source_type &&
                                 <Chip size="small" variant="outlined"
                                       label={String(src.source_type).toUpperCase()}/>}
@@ -217,6 +220,7 @@ export default function CasPage() {
                                 <Typography variant="caption" color="text.secondary" noWrap>
                                   {src.source_version}
                                 </Typography>}
+                                </>}
                             </Stack>
                           </Box>
                         </Stack>

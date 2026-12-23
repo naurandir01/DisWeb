@@ -33,6 +33,21 @@ class Source(models.Model):
     source_hash_sha256 = models.CharField(max_length=64, null=True, blank=True)
     source_hash_verified_at = models.DateTimeField(null=True, blank=True)
 
+    # ASYNC INGESTION: the POST responds immediately; the heavy work
+    # (opening the image, enumerating plugins, hashing) runs in Celery.
+    class SourceState(models.TextChoices):
+        REGISTERING = "REGISTERING"   # created, ingestion task queued
+        READY = "READY"               # metadata + hash complete
+        FAILED = "FAILED"             # ingestion task crashed (message logged)
+
+    source_state = models.CharField(
+        max_length=16,
+        choices=SourceState.choices,
+        default=SourceState.REGISTERING,
+        db_index=True,
+    )
+    source_error = models.TextField(null=True, blank=True)  # human-readable failure reason
+
     def __str__(self):
         return self.source_name
 

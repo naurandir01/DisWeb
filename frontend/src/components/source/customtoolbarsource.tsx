@@ -56,7 +56,7 @@ function CasDialog({open, onClose = () => {}}: DialogProps){
             await sourceAPI.addSource(bodyformData)
             const res = await caseAPI.getCaseSources(caseId)
             setListSources(JSON.stringify(res.data))
-            notification.show('Source "' + sourceToLink + '" added and being analyzed — the SHA-256 baseline is computed at ingestion.',
+            notification.show('Source added. Ingestion runs in the background — this may take a while for large images.',
                 {autoHideDuration: 5000, severity: 'success'})
             onClose({}, 'backdropClick')
         } catch (e: any) {
@@ -75,7 +75,8 @@ function CasDialog({open, onClose = () => {}}: DialogProps){
             <DialogContent>
         <DialogContentText sx={{ mb: 2 }}>
             Link an evidence image already uploaded on the server to this case.
-            Ingestion computes the SHA-256 baseline and indexes the artefacts.
+            Ingestion (SHA-256 baseline, plugin enumeration, user extraction)
+            runs asynchronously once the source is added.
         </DialogContentText>
         {/* FIX: select had no `value` — the UI state desynced from
             what was actually selected (submitting an empty path) */}

@@ -1,7 +1,7 @@
 // frontend/src/pages/source.tsx
 'use client'
 import * as React from 'react';
-import { Alert, Stack, Typography } from '@mui/material';
+import { Alert, Chip, Stack, Tooltip, Typography } from '@mui/material';
 import { useSessionStorageState, useNotifications, useDialogs, PageContainer } from '@toolpad/core';
 import { DataGrid, GridActionsCellItem, GridColDef, GridRowId } from '@mui/x-data-grid';
 import { Delete, FolderCopy } from '@mui/icons-material';
@@ -43,6 +43,16 @@ export default function Sources() {
 
   React.useEffect(() => { loadSources() }, [loadSources])
 
+  // ASYNC INGESTION: while any source is REGISTERING/FAILED, poll the
+  // case sources so the grid flips to READY without a manual reload.
+  const hasPendingIngestion = sources.some(
+    (s: any) => s.source_state === 'REGISTERING' || s.source_state === 'FAILED')
+  React.useEffect(() => {
+    if (!hasPendingIngestion) return
+    const t = setInterval(loadSources, 4000)
+    return () => clearInterval(t)
+  }, [hasPendingIngestion, loadSources])
+
   // FIX: no confirmation before deleting EVIDENCE, and no .catch() — the
   // 403 (non-admin) or any server error vanished silently while the UI
   // kept behaving as if everything went fine.
@@ -77,7 +87,17 @@ export default function Sources() {
       renderCell: (params: any) => (
         <Stack direction="row" spacing={1} alignItems="center">
           <FolderCopy fontSize="small" sx={{color: 'text.secondary', flexShrink: 0}}/>
-          <Typography variant="body2" noWrap>{params.row.source_name}</Typography>
+          <Typography variant="body2" noWrap>
+            {params.row.source_name ?? params.row.source_path?.split('/').pop() ?? '(ingesting…)'}
+          </Typography>
+          {params.row.source_state === 'REGISTERING' && (
+            <Chip size="small" color="info" variant="outlined" label="Ingesting…"/>
+          )}
+          {params.row.source_state === 'FAILED' && (
+            <Tooltip title={params.row.source_error ?? 'Ingestion failed'}>
+              <Chip size="small" color="error" variant="outlined" label="Failed"/>
+            </Tooltip>
+          )}
         </Stack>
       ),
     },
