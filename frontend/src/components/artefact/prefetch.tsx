@@ -94,7 +94,7 @@ export default function Prefetch(props: any) {
                 localeText={{ noRowsLabel: taskStatus === 'NOT FOUND'
                     ? 'No data yet — click to launch the analysis'
                     : 'No prefetch records' }}
-                sx={{ height: 520 }}
+                sx={{ height: 380 }}
             />
             {selected && (
                 <Box>
@@ -115,12 +115,13 @@ export default function Prefetch(props: any) {
                             linkedfile: f,
                         }))}
                         getRowId={(r: any) => r.id}
-                        autoHeight
+                        // NO autoHeight: it disables the virtualized scrolling.
+                        // Fixed height with internal scroll instead.
+                        sx={{ height: 260 }}
                         hideFooter
                         density="compact"
                         showToolbar
                         slotProps={{ toolbar: { showQuickFilter: true } }}
-                        sx={{ maxHeight: 360 }}
                     />
                     <Typography variant="caption" color="text.disabled">
                         Timestamp = most recent execution of this prefetch entry; run-by-run
