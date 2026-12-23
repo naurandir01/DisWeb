@@ -52,7 +52,10 @@ class CasesViews(BaseApiView):
                 "Invalid case name: separators, '..' and control characters "
                 "are not allowed"
             )
-        case = Case(case_name=case_name)
+        case = Case(
+            case_name=case_name,
+            case_description=(request.POST.get("case_description") or "").strip() or None,
+        )
         case.save()
         audit_from_request(
             AuditLog.Action.CASE_CREATE, request,

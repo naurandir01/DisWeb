@@ -4,6 +4,7 @@ import * as React from 'react';
 import {
     Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogContentText,
     DialogProps, DialogTitle, FormControlLabel, MenuItem, Switch, TextField,
+    Typography,
 } from '@mui/material';
 import { useDialogs, useSessionStorageState, useNotifications, PageHeaderToolbar } from '@toolpad/core';
 import { sourceAPI, caseAPI } from '../api/api';
@@ -70,50 +71,65 @@ function CasDialog({open, onClose = () => {}}: DialogProps){
 
     return (
         <Dialog fullWidth open={open} onClose={() => onClose({}, 'backdropClick')}>
-            <DialogTitle> ADD NEW SOURCE</DialogTitle>
+        <DialogTitle>New source</DialogTitle>
             <DialogContent>
-                <DialogContentText>
-                    Evidence images available on the server but not yet linked to this case.
-                </DialogContentText>
-                {/* FIX: select had no `value` — the UI state desynced from
-                    what was actually selected (submitting an empty path) */}
-                <TextField id="listSourceNonLier" select fullWidth
-                    helperText="Select the evidence image to ingest"
-                    value={sourceToLink}
-                    onChange={(event: any) => setSourceToLink(event.target.value)}
-                >
-                    {listSourceNotLink.length === 0 && (
-                        <MenuItem disabled value="">No unlinked image found on the server</MenuItem>
-                    )}
-                    {listSourceNotLink.map((src: any) => (
-                        <MenuItem key={src} value={src}>{src}</MenuItem>
-                    ))}
-                </TextField>
-                <FormControlLabel
-                    control={<Switch checked={isencrypted} onChange={(e) => setIsEncrypted(e.target.checked)} />}
-                    label="Encrypted source? (LUKS and BitLocker are supported)"
-                    sx={{mt: 1}}
-                />
-                {isencrypted &&
-                    <Box sx={{display: 'grid', gap: 1.5, mt: 1}}>
-                        <TextField id="key_type" select fullWidth
-                            label="Key type"
-                            value={key_type}
-                            onChange={(event: any) => setKeyType(event.target.value)}
-                        >
-                            <MenuItem value='PASSPHRASE'>Passphrase</MenuItem>
-                            <MenuItem value='RECOVERY_KEY'>Recovery key</MenuItem>
-                        </TextField>
-                        <TextField id="crypt_key" fullWidth
-                            type="password"
-                            label="Decryption key"
-                            helperText="The key is stored encrypted and traced in the audit trail"
-                            value={key_value}
-                            onChange={(event: any) => setKeyValue(event.target.value)}
-                        />
+        <DialogContentText sx={{ mb: 2 }}>
+            Link an evidence image already uploaded on the server to this case.
+            Ingestion computes the SHA-256 baseline and indexes the artefacts.
+        </DialogContentText>
+        {/* FIX: select had no `value` — the UI state desynced from
+            what was actually selected (submitting an empty path) */}
+        <TextField id="listSourceNonLier" select fullWidth required
+            label="Evidence image"
+            helperText={sourceToLink
+                ? undefined
+                : 'Only images inside this case folder that are not linked yet are listed.'}
+            value={sourceToLink}
+            onChange={(event: any) => setSourceToLink(event.target.value)}
+        >
+            {listSourceNotLink.length === 0 && (
+                <MenuItem disabled value="">No unlinked image found on the server</MenuItem>
+            )}
+            {listSourceNotLink.map((src: any) => (
+                // Show the FILE NAME prominently, full path as secondary text —
+                // case folders nest one dir per upload, the raw path buries it.
+                <MenuItem key={src} value={src}>
+                    <Box>
+                        <Typography variant="body2">{String(src).split('/').pop()}</Typography>
+                        <Typography variant="caption" color="text.secondary"
+                                    sx={{ display: 'block', maxWidth: 420, overflow: 'hidden',
+                                          textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {src}
+                        </Typography>
                     </Box>
-                }
-                {error && <Alert severity="error" sx={{mt: 2}}>{error}</Alert>}
+                </MenuItem>
+            ))}
+        </TextField>
+        <FormControlLabel
+            control={<Switch checked={isencrypted} onChange={(e) => setIsEncrypted(e.target.checked)} />}
+            label="Encrypted image (LUKS / BitLocker)"
+            sx={{ mt: 1.5 }}
+        />
+        {isencrypted &&
+            <Box sx={{display: 'grid', gap: 1.5, mt: 1}}>
+                <TextField id="key_type" select fullWidth
+                    label="Key type"
+                    value={key_type}
+                    onChange={(event: any) => setKeyType(event.target.value)}
+                >
+                    <MenuItem value='PASSPHRASE'>Passphrase</MenuItem>
+                    <MenuItem value='RECOVERY_KEY'>Recovery key</MenuItem>
+                </TextField>
+                <TextField id="crypt_key" fullWidth required={isencrypted}
+                    type="password"
+                    label="Decryption key"
+                    helperText="Stored encrypted and traced in the audit trail — a wrong key fails ingestion, not analysis."
+                    value={key_value}
+                    onChange={(event: any) => setKeyValue(event.target.value)}
+                />
+            </Box>
+        }
+        {error && <Alert severity="error" sx={{mt: 2}}>{error}</Alert>}
             </DialogContent>
             <DialogActions>
                 <Button onClick={Creation} disabled={!canSubmit}>
