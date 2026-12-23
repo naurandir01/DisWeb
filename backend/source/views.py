@@ -12,6 +12,7 @@ RE-EXPORTS everything so source.urls and existing imports keep working:
 import json
 import logging
 import os
+import uuid
 
 from django.db import transaction
 from rest_framework.response import Response
@@ -50,7 +51,6 @@ from source.views_registry import (  # noqa: F401
     SourceRegistry, SourceRegistrySize, SourceRegistryKeys,
     SourceRegistryValues, SourceRegistryPathDataGrid,
 )
-
 
 class SourcesView(BaseApiView):
     def get(self, request):
@@ -221,7 +221,6 @@ class SourceView(BaseApiView):
         # PERF: release the cached open Target for this evidence path
         invalidate_target_cache(src.source_path)
         return Response({"detail": "Source deleted successfully"})
-
 
 class SourceArtefactMeiliSearch(BaseApiView):
     """Get the content of an artefact from an index in MeiliSearch.
