@@ -5,6 +5,7 @@ import { Box, InputAdornment, Stack, Tab, TextField, Typography } from '@mui/mat
 import { Clear, Search } from '@mui/icons-material';
 import * as React from 'react';
 import ArtefactDataGrid from './artefactdatagrid';
+import Prefetch from './prefetch';
 import Hayabusa from './hayabusa';
 import Registry from './registry';
 import SruNetwork from './srunetwork';
@@ -21,7 +22,8 @@ const plugins_not_to_show_panel = [
     'mft_timeline','yara','mft','activity','os','ips','hostname','version','architecture',
     'example_yield','example_none','example_record','example','loaders','plugins','walkfs',
     'timezone','language','ntversion','domain','keys','regf','evtx','pathenvironment','sru.network_data','qfind',"_dpapi_keyprovider_lsa_defaultpassword.keys",
-    "_dpapi_keyprovider_keychain.keys","_dpapi_keyprovider_credhist.keys","_dpapi_keyprovider_empty.keys"
+    "_dpapi_keyprovider_keychain.keys","_dpapi_keyprovider_credhist.keys","_dpapi_keyprovider_empty.keys",
+    'prefetch'   // dedicated master/detail view instead of the generic grid
 ]
 
 export default function Artefact(props: any){
@@ -132,6 +134,12 @@ export default function Artefact(props: any){
                                 :null
                             )
                         })
+                }
+                {
+                    source.source_os == 'windows' && visitedTabs.has('prefetch') ?
+                        <TabPanel value={'prefetch'} key={'prefetch'} sx={{width:'95%', height:'100%', overflow:'auto', p:1.5}}>
+                            <Prefetch source={props.source} artefact={{name:'prefetch'}}/>
+                        </TabPanel>:null
                 }
                 {
                     source.source_os == 'windows' && visitedTabs.has('hayabusa') ?

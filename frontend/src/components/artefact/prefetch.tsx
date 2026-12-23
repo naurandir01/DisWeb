@@ -1,0 +1,114 @@
+// frontend/src/components/artefact/prefetch.tsx
+'use client'
+import * as React from 'react';
+import { Alert, Box, Stack, Typography } from '@mui/material';
+import { DataGrid, GridColDef } from '@mui/x-data-grid';
+import { artefactAPI } from '../api/api';
+import { useTaskStatus } from '../parametre/usetaskstatus';
+
+/**
+ * Prefetch view (compact plugin shape).
+ *
+ * Master grid: one row per prefetch entry — Timestamp (most recent run),
+ * Prefetch (executable name), RunCount.
+ * Detail grid: clicking a row reveals the linked files of that entry
+ * (Timestamp = latest run of the entry, Linkedfile), below the master.
+ */
+
+const MASTER_COLS: GridColDef[] = [
+    {
+        field: 'ts', headerName: 'Timestamp', width: 190,
+        valueFormatter: (v: any) => v ? new Date(v).toLocaleString() : '',
+    },
+    { field: 'filename', headerName: 'Prefetch', flex: 1 },
+    {
+        field: 'runcount', headerName: 'RunCount', width: 110, type: 'number',
+    },
+];
+
+const DETAIL_COLS: GridColDef[] = [
+    {
+        field: 'ts', headerName: 'Timestamp', width: 190,
+        valueFormatter: (v: any) => v ? new Date(v).toLocaleString() : '',
+    },
+    { field: 'linkedfile', headerName: 'Linked file', flex: 1 },
+];
+
+export default function Prefetch(props: any) {
+    const source = props.source
+    const [rows, setRows] = React.useState<any[]>([])
+    const [selected, setSelected] = React.useState<any | null>(null)
+    const [loading, setLoading] = React.useState(false)
+    const [error, setError] = React.useState<string | null>(null)
+
+    const { status: taskStatus } = useTaskStatus(source.id_source, props.artefact?.name ?? 'prefetch', {
+        onDataReady: () => setReload(t => t + 1),
+    })
+    const [reload, setReload] = React.useState(0)
+
+    React.useEffect(() => {
+        let active = true
+        setLoading(true)
+        artefactAPI.getSourceArtefact(source.id_source, 'prefetch', null)
+            .then(res => {
+                if (!active) return
+                setRows(res.data?.hits ?? [])
+                setSelected(null)
+            })
+            .catch(() => active && setError('Failed to load prefetch records.'))
+            .finally(() => active && setLoading(false))
+        return () => { active = false }
+    }, [source.id_source, reload])
+
+    return (
+        <Stack spacing={1}>
+            {error && <Alert severity="error" onClose={() => setError(null)}>{error}</Alert>}
+            <DataGrid
+                columns={MASTER_COLS}
+                rows={rows}
+                getRowId={(row: any) => row.id ?? `${row.prefetch}-${row.ts}`}
+                loading={loading}
+                onRowClick={(p) => setSelected(p.row)}
+                showToolbar
+                initialState={{
+                    sorting: { sortModel: [{ field: 'ts', sort: 'desc' }] },
+                    pagination: { paginationModel: { pageSize: 25 } },
+                }}
+                localeText={{ noRowsLabel: taskStatus === 'NOT FOUND'
+                    ? 'No data yet — click to launch the analysis'
+                    : 'No prefetch records' }}
+                sx={{ height: 520 }}
+            />
+            {selected && (
+                <Box>
+                    <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.5 }}>
+                        <Typography variant="subtitle2">
+                            Linked files of “{selected.filename}”
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary">
+                            {Array.isArray(selected.linkedfiles) ? selected.linkedfiles.length : 0} file(s)
+                            · run count {selected.runcount}
+                        </Typography>
+                    </Stack>
+                    <DataGrid
+                        columns={DETAIL_COLS}
+                        rows={(selected.linkedfiles ?? []).map((f: any, i: number) => ({
+                            id: `${i}`,
+                            ts: selected.ts,
+                            linkedfile: f,
+                        }))}
+                        getRowId={(r: any) => r.id}
+                        autoHeight
+                        hideFooter
+                        density="compact"
+                        disableColumnMenu
+                    />
+                    <Typography variant="caption" color="text.disabled">
+                        Timestamp = most recent execution of this prefetch entry; run-by-run
+                        timestamps live in the raw record.
+                    </Typography>
+                </Box>
+            )}
+        </Stack>
+    )
+}
