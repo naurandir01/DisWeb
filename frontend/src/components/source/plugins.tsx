@@ -91,13 +91,12 @@ export default function Plugins({payload, open, onClose}: DialogProps<any>){
     }, [visiblePlugins, statuses])
 
     // FIX: RUN ALL previously fired every request without awaiting anything
-    // and showed a blind notification. Now: sequential-ish with Promise.allSettled,
+    // and showed a blind notification. Now: Promise.allSettled,
     // per-plugin error counting, honest summary, guard against double-click.
-    const onClickAllRun = async () => {
-        if (runningAll) return
-        const toRun = visiblePlugins.filter(p => (statuses[p.name] ?? 'NOT FOUND') === 'NOT FOUND')
+    // Shared by RUN ALL and per-category "Run all in category".
+    const runMany = async (toRun: any[], label: string) => {
         if (toRun.length === 0) {
-            notification.show('All plugins have already been run', {autoHideDuration: 3000, severity: 'info'})
+            notification.show(`All ${label} have already been run`, {autoHideDuration: 3000, severity: 'info'})
             return
         }
         setRunningAll(true)
@@ -111,12 +110,30 @@ export default function Plugins({payload, open, onClose}: DialogProps<any>){
                 if (r.status === 'fulfilled') handleStatusChange(toRun[i].name, 'PENDING')
             })
             if (ko === 0) {
-                notification.show(`${ok} plugins launched`, {autoHideDuration: 3000, severity: 'success'})
+                notification.show(`${ok} ${label} launched`, {autoHideDuration: 3000, severity: 'success'})
             } else {
-                notification.show(`${ok} plugins launched, ${ko} failed`, {autoHideDuration: 5000, severity: 'warning'})
+                notification.show(`${ok} ${label} launched, ${ko} failed`, {autoHideDuration: 5000, severity: 'warning'})
             }
         } finally {
             setRunningAll(false)
+        }
+    }
+
+    const onClickAllRun = () => runMany(
+        visiblePlugins.filter(p => (statuses[p.name] ?? 'NOT FOUND') === 'NOT FOUND'),
+        'plugins')
+
+    // Per-category launch: same semantics as RUN ALL, scoped to the bucket.
+    // Per-category busy flag so two sections can be fired independently.
+    const [runningCat, setRunningCat] = React.useState<string | null>(null)
+    const onClickCategoryRun = (catId: string, plugins: any[]) => async () => {
+        const toRun = plugins.filter(p => (statuses[p.name] ?? 'NOT FOUND') === 'NOT FOUND')
+        if (runningCat || runningAll) return
+        setRunningCat(catId)
+        try {
+            await runMany(toRun, `${catId} plugins`)
+        } finally {
+            setRunningCat(null)
         }
     }
 
@@ -159,6 +176,18 @@ export default function Plugins({payload, open, onClose}: DialogProps<any>){
                         {CATEGORY_ICONS[cat.id] ?? CATEGORY_ICONS.other}
                         <Typography variant="subtitle1" fontWeight={600}>{cat.label}</Typography>
                         <Chip size="small" variant="outlined" label={plugins.length} />
+                        {plugins.some(p => (statuses[p.name] ?? 'NOT FOUND') === 'NOT FOUND') && (
+                            <Button
+                                size="small" variant="outlined"
+                                startIcon={<PlayArrowIcon />}
+                                disabled={runningAll || runningCat !== null}
+                                loading={runningCat === cat.id}
+                                loadingPosition="start"
+                                onClick={onClickCategoryRun(cat.id, plugins)}
+                            >
+                                Run category
+                            </Button>
+                        )}
                     </Stack>
                     <Grid container rowSpacing={1} columnSpacing={{ xs: 1, sm: 2, md: 3 }}>
                         {plugins.map((plugin: any) => (
