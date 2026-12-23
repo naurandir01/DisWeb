@@ -179,6 +179,11 @@ def _wait_settings_task(task, timeout_in_ms: int = 10_000):
     write erases ours. Defensive about SDK shapes (task.task_uid / .uid / dict).
     """
     import time
+    # FIX: MeiliSearchClient was referenced but never imported here — every
+    # sortable extension crashed in the worker (NameError) since the
+    # wait-for-task batch. Late import avoids the circular import
+    # (meilisearch_engine imports this module's helpers).
+    from back.meilisearch_engine import MeiliSearchClient
     client = MeiliSearchClient.client
     task_uid = getattr(task, "task_uid", None) or getattr(task, "uid", None)
     if task_uid is None and isinstance(task, dict):
