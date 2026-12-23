@@ -15,7 +15,10 @@ export default function FileSystem() {
   const [currentFile, setCurrentFile] = React.useState<any>({path: '', metadata: {}});
   const [id_source, setDirectorySrc] = React.useState('')
 
-  const sources: any[] = listSources ? JSON.parse(listSources) : [];
+  // DEFENSIVE: corrupted sessionStorage must not crash the render
+  const sources: any[] = React.useMemo(() => {
+    try { return listSources ? JSON.parse(listSources) : [] } catch { return [] }
+  }, [listSources]);
 
   const handleLoading = (loading: any) => {
     setDirectoryLoading(loading)

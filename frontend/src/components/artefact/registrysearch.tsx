@@ -4,6 +4,7 @@ import API from '../api/axios'
 import { useSessionStorageState } from '@toolpad/core';
 import { DataGrid, GridColDef, GridFilterModel, GridPaginationModel, GridRowModel, GridSortModel, GridToolbar} from '@mui/x-data-grid';
 import { sourceAPI,artefactAPI } from '../api/api';
+import { Alert } from '@mui/material';
 
 export default function RegistrySearch(props: any){
     const [currentCas,setCurrentCas] = useSessionStorageState('cas','')
@@ -13,7 +14,8 @@ export default function RegistrySearch(props: any){
     const [rowsCount,setRowsCount] = React.useState(-1)
        
     const [isLoading,setIsLoading] = React.useState(false)
-    
+    const [error,setError] = React.useState<string | null>(null)
+
     const [paginationModel,setPaginationModel] = React.useState<GridPaginationModel>({page:0,pageSize:100})
     const [filterModel,setfilterModel] = React.useState<GridFilterModel>({items:[]})
     const [sortModel,setSortModel] = React.useState<GridSortModel>([])
@@ -30,11 +32,17 @@ export default function RegistrySearch(props: any){
             setTimeout(
                 () => {
                     artefactAPI.getSourceRegistryDataGrid(source.id_source,(page*size),(page+1)*size,{params:{filtermodel:filter,sortingmodel:sort}}).then(res=>{
-                    setRows(res.data)
-                    setIsLoading(false)
-                });
+                        setRows(res.data)
+                        setIsLoading(false)
+                        resolve(res)
+                    }).catch(() => {
+                        setRows([])
+                        setIsLoading(false)
+                        setError('Failed to load registry values.')
+                        resolve(null)
+                    });
                 },
-            ); 
+            );
         })
     }
 
@@ -58,8 +66,11 @@ export default function RegistrySearch(props: any){
             setTimeout(
                 () => {
                     artefactAPI.getSourceRegistrySize(source.id_source,{params:{filtermodel:filter}}).then(res=>{
-                    setRowsCount(res.data.count)
-                });
+                        setRowsCount(res.data.count)
+                    }).catch(() => {
+                        setRowsCount(0)
+                        setError('Failed to load the registry size.')
+                    });
                 }
             )
         });
@@ -80,6 +91,8 @@ export default function RegistrySearch(props: any){
 
     return(
 
+            <div>
+            {error && <Alert severity="error" sx={{mb:1}} onClose={()=>setError(null)}>{error}</Alert>}
             <DataGrid
                 rows={rows}
                 columns={registry_coulumn}
@@ -102,6 +115,6 @@ export default function RegistrySearch(props: any){
                 onSortModelChange={setSortModel}
                 sortModel={sortModel}
             />
-
+            </div>
     )
 }

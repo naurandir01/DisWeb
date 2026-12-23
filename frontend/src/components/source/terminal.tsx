@@ -41,7 +41,7 @@ const SSHTerminal = () => {
     };
 
     socket.onclose = () => {
-      console.log('Connexion WebSocket fermée');
+      // Reconnection is handled by the consumer; no console noise.
     };
 
     return () => {

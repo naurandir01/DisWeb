@@ -113,9 +113,13 @@ export default function Layout() {
   }
 
   function caseDiplay(){
+    // DEFENSIVE: parse once, protected — a corrupted 'cas' entry crashed
+    // the sidebar render.
+    let caseName: string | null = null
+    try { caseName = JSON.parse(currentCas || '{}').case_name ?? null } catch { /* corrupted */ }
     return(
       <Stack direction='row' spacing={1} alignItems="center">
-        <Chip label={JSON.parse(currentCas||"{}").case_name === undefined ? "SELECT A CASE" :"CASE: "+ JSON.parse(currentCas||"{}").case_name}/>
+        <Chip label={caseName === null ? "SELECT A CASE" : "CASE: " + caseName}/>
         <Tooltip title="ADD IOC">
           <IconButton onClick={()=>dialog.open(addIoc)}>
             <BugReport/>

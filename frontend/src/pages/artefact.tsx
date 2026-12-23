@@ -9,7 +9,11 @@ import Artefact from '../components/artefact/artefact';
 
 export default function Artefacts(){
     const [listSources,setListSources] = useSessionStorageState('listsources','[]')
-    const sources: any[] = listSources ? JSON.parse(listSources) : [];
+    // DEFENSIVE: sessionStorage value could be corrupted — a raw
+    // JSON.parse here crashed the whole page render.
+    const sources: any[] = React.useMemo(() => {
+        try { return listSources ? JSON.parse(listSources) : [] } catch { return [] }
+    }, [listSources]);
 
     // Focused source: set when arriving from a source card on the case page
     // (sessionStorage 'selectedSource'). Only its accordion starts expanded.

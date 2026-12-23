@@ -17,7 +17,10 @@ from .models import Task
 class TasksView(BaseApiView):
     def get(self, request):
         """List recent tasks (bounded, not a full-table dump)."""
-        limit = min(max(int(request.query_params.get("limit", "100")), 1), 500)
+        try:
+            limit = min(max(int(request.query_params.get("limit", "100")), 1), 500)
+        except (TypeError, ValueError):
+            return self.bad_request("limit must be an integer")
         tasks = Task.objects.all().order_by("-create")[:limit]
         return Response([t.to_dict() for t in tasks])
 

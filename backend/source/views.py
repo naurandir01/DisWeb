@@ -238,20 +238,23 @@ class SourceArtefactMeiliSearch(BaseApiView):
             return src
 
         filter_param = request.query_params.get("filter")
-        offset = request.query_params.get("offset", "0")
-        limit = request.query_params.get("limit", "100")
         sort = request.query_params.get("sort", "")
+
+        try:
+            offset = max(0, int(request.query_params.get("offset", "0")))
+            # SECURITY/PERF: `limit` comes from the query string — hard cap it.
+            limit = min(max(1, int(request.query_params.get("limit", "100"))),
+                        MAX_MEILI_PAGE_SIZE)
+        except (TypeError, ValueError):
+            return self.bad_request("offset and limit must be integers")
 
         case = Case.objects.get(id_case=src.source_case.id_case)
         index = get_index(case)
 
         params = {
             "filter": filter_param,
-            "offset": max(0, int(offset)),
-            # SECURITY/PERF: `limit` comes from the query string and was
-            # trusted verbatim — a client could ask for the whole index in
-            # one response. Hard cap it.
-            "limit": min(max(1, int(limit)), MAX_MEILI_PAGE_SIZE),
+            "offset": offset,
+            "limit": limit,
         }
         if sort:
             params["sort"] = [sort]
