@@ -1,7 +1,7 @@
 // frontend/src/components/source/plugins.tsx
 'use client'
 import * as React from 'react';
-import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Grid, Stack, Typography } from '@mui/material';
+import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Grid, Stack, TextField, Typography } from '@mui/material';
 import { DialogProps } from '@toolpad/core/useDialogs';
 import Plugin from './plugin';
 import { useSessionStorageState, useNotifications } from '@toolpad/core';
@@ -156,6 +156,23 @@ export default function Plugins({payload, open, onClose}: DialogProps<any>){
         return ordered.map(([, v]) => v)
     }, [visiblePlugins, source?.source_os])
 
+    // SEARCH: filter buckets by name OR doc excerpt, case-insensitive.
+    const [query, setQuery] = React.useState('')
+    const filtered = React.useMemo(() => {
+        const q = query.trim().toLowerCase()
+        if (!q) return grouped
+        return grouped
+            .map(({ cat, plugins }) => ({
+                cat,
+                plugins: plugins.filter(p =>
+                    p.name.toLowerCase().includes(q)
+                    || (p.doc ?? '').toLowerCase().includes(q)),
+            }))
+            .filter(g => g.plugins.length > 0)
+    }, [grouped, query])
+
+    React.useEffect(() => { if (!open) setQuery('') }, [open])
+
   return(
     <Dialog fullWidth open={open} onClose={() => onClose()} maxWidth='xl'>
       <DialogTitle>
@@ -170,7 +187,20 @@ export default function Plugins({payload, open, onClose}: DialogProps<any>){
       <DialogContent>
         {!source
             ? <Alert severity="warning">Source not found in the current session. Re-open the sources page.</Alert>
-            : grouped.map(({ cat, plugins }) => (
+            : <>
+                <TextField
+                    fullWidth size="small" autoFocus
+                    placeholder="Search a plugin by name or description…"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    sx={{ mb: 2 }}
+                />
+                {query && filtered.length === 0 && (
+                    <Typography color="text.secondary" sx={{ py: 2 }}>
+                        No plugin matches “{query}”.
+                    </Typography>
+                )}
+                {filtered.map(({ cat, plugins }) => (
                 <Box key={cat.id} sx={{ mb: 3 }}>
                     <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
                         {CATEGORY_ICONS[cat.id] ?? CATEGORY_ICONS.other}
@@ -199,6 +229,8 @@ export default function Plugins({payload, open, onClose}: DialogProps<any>){
                     </Grid>
                 </Box>
             ))
+            }
+            </>
         }
       </DialogContent>
       <DialogActions>
