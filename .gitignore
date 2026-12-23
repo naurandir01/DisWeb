@@ -30,3 +30,5 @@ meili_data/
 .lumo/
 .zed/
 .idea/
+*.tsbuildinfo
+backend/db.sqlite3

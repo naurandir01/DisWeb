@@ -1,6 +1,6 @@
 THIS_FILE := $(lastword $(MAKEFILE_LIST))
 .PHONY: all
-all : build down up
+all : build up
 
 .PHONY: build
 build:
@@ -22,6 +22,13 @@ up:
 down:
 	docker compose -f docker-compose.yml down
 
+.PHONY: front
+front: build-front up
+
+
+.PHONY: back
+back: build-back up
+
 .PHONY: test
 test:
 	docker run --rm --entrypoint python -v "$$(pwd)/backend":/backend -w /backend \
@@ -38,5 +45,7 @@ help:
 	@echo "  build-front - Build the frontend"
 	@echo "  up          - Start the project"
 	@echo "  down        - Stop the project"
+	@echo "  front       - Build the frontend and start"
+	@echo "  back        - Build the backend and start"
 	@echo "  test        - Run the backend test suite (docker, SQLite)"
 	@echo "  help        - Show this help message"
