@@ -99,7 +99,13 @@ export const artefactAPI = {
     // Force a fresh run: purge old results + re-dispatch (generic plugins
     // and dedicated analyses alike) — POST /sources/{id}/relaunch/{type}
     relaunchPlugin: (id_source:any,task_type:any) => api.post(`/sources/${id_source}/relaunch/${task_type}/`),
+    // SID -> account-name mapping from the `users` plugin records
+    getUserMap: (id_source:any) => api.get(`/sources/${id_source}/users/map`),
 }
+
+// Windows SID pattern (S-1-5-21-…-RID); also matches well-known SIDs
+// (S-1-5-18 SYSTEM, S-1-5-20 NETWORK SERVICE, S-1-1-0 Everyone…).
+export const SID_RE = /\bS-1-\d+(?:-\d+)+\b/g
 
 export const taskAPI = {
     getSourceTask: (id_source:any,task_name:any) => api.get(`/sources/${id_source}/tasks/${task_name}`),

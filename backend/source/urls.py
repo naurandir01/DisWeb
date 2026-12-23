@@ -27,6 +27,7 @@ urlpatterns = [
     path('sources/<uuid:id_source>/yara',views.SourceYaras.as_view(),name="get_source_yaras"),
     path('sources/<uuid:id_source>/yara/<uuid:rules>/size/<int:size>',views.SourceYara.as_view(),name="get_source_yara"),
     path('sources/<uuid:id_source>/relaunch/<task_type>/',views.SourceTaskRelaunch.as_view(),name="post_source_relaunch"),
+    path('sources/<uuid:id_source>/users/map',views.SourceUserMap.as_view(),name="get_source_user_map"),
     path('sources/<uuid:id_source>/hayabusa',views.SourceHayabusa.as_view(),name="get_source_hayabusa"),
     path('sources/<uuid:id_source>/timeline',views.SourceTimeline.as_view(),name="get_source_timeline")
 ]

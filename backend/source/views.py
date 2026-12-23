@@ -258,3 +258,45 @@ class SourceArtefactMeiliSearch(BaseApiView):
 
         query = index.get_documents(params)
         return Response({"total": query.total, "hits": meili_records_to_dicts(query)})
+
+
+class SourceUserMap(BaseApiView):
+    """SID -> account-name mapping for one source.
+
+    Reads the records indexed by the `users` plugin (auto-launched at
+    ingestion) out of the case's Meili index and returns {sid: name} for
+    every user that has a SID. Windows SIDs look like S-1-5-21-…; Unix
+    users have no SID and are skipped.
+
+    Used by the frontend to render account SIDs as human-readable names
+    in artefact grids. Cached 10 min by the caller (ETag-free; the users
+    plugin rarely changes after ingestion).
+    """
+    def get(self, request, id_source):
+        src = get_source_or_404(self, id_source)
+        if isinstance(src, Response):
+            return src
+
+        case = Case.objects.get(id_case=src.source_case.id_case)
+        index = get_index(case)
+
+        mapping: dict[str, str] = {}
+        offset = 0
+        # Paged scan of the users records (bounded overall to protect the
+        # worker on pathological sources).
+        while offset < 10000:
+            query = index.get_documents({
+                "filter": f"source = '{escape_filter_value(str(src.id_source))}' "
+                          "AND plugin = 'users'",
+                "offset": offset,
+                "limit": MAX_MEILI_PAGE_SIZE,
+            })
+            for rec in meili_records_to_dicts(query):
+                sid = rec.get("sid")
+                name = rec.get("name")
+                if sid and name and str(sid).startswith("S-1-"):
+                    mapping[str(sid)] = str(name)
+            if len(query.results) < MAX_MEILI_PAGE_SIZE:
+                break
+            offset += MAX_MEILI_PAGE_SIZE
+        return Response(mapping)

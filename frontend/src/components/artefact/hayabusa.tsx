@@ -7,6 +7,7 @@ import { CheckCircle, Error, NotStarted } from '@mui/icons-material';
 import { CircularProgress } from '@mui/material';
 import { artefactAPI } from '../api/api';
 import { useTaskStatus } from '../parametre/usetaskstatus';
+import { useUserMap, renderSid } from './useUserMap';
 
 function ConvertOperator(filterModel: GridFilterModel){
     switch(filterModel.items[0].operator){
@@ -49,6 +50,7 @@ function levelColor(level: any) {
 
 export default function Hayabusa(props: any){
     const source = props.source
+    const userMap = useUserMap(source?.id_source)
     const [selectedRow, setSelectedRow] = React.useState<any>({});
 
     // PHASE 2: push-first status via the shared hook — no polling loop while
@@ -92,8 +94,10 @@ export default function Hayabusa(props: any){
         { field: 'Details', headerName: 'Details', flex: 1, minWidth: 320,
           renderCell: (p: any) => {
               const val = p.value
-              if (!val || typeof val !== 'object') return <Typography variant="caption">{String(val ?? '-')}</Typography>
-              const text = Object.entries(val).map(([k, v]) => `${k}: ${v}`).join(' · ')
+              if (!val || typeof val !== 'object') return <Typography variant="caption">{renderSid(userMap, val ?? '-')}</Typography>
+              const text = Object.entries(val)
+                  .map(([k, v]) => `${k}: ${renderSid(userMap, v)}`)
+                  .join(' · ')
               return (
                   <Tooltip title={<Typography variant="caption" sx={{whiteSpace: 'pre-wrap'}}>{text}</Typography>}>
                       <Typography variant="caption" noWrap sx={{display: 'block'}}>{text || '—'}</Typography>
@@ -237,7 +241,7 @@ export default function Hayabusa(props: any){
                 })
                 .join('\n') || '—'
         }
-        return String(value)
+        return renderSid(userMap, String(value))
     }
 
     return (

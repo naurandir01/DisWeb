@@ -7,6 +7,7 @@ import { CheckCircle, Error, NotStarted } from '@mui/icons-material';
 import { CircularProgress } from '@mui/material';
 import { artefactAPI } from '../api/api';
 import { useTaskStatus } from '../parametre/usetaskstatus';
+import { useUserMap, renderSid } from './useUserMap';
 
 function ConvertOperator(filterModel: GridFilterModel){
     switch(filterModel.items[0].operator){
@@ -65,6 +66,7 @@ const KNOWN_EVENT_IDS: Record<string, string> = {
 
 export default function Events(props: any){
     const source = props.source
+    const userMap = useUserMap(source?.id_source)
     const [selectedRow, setSelectedRow] = React.useState<any>({});
     const [paginationModel, setPaginationModel] = React.useState<GridPaginationModel>({page: 0, pageSize: 100})
     const [filterModel, setFilterModel] = React.useState<GridFilterModel>({items: [], quickFilterValues: []})
@@ -266,9 +268,9 @@ export default function Events(props: any){
                                                             fontFamily="monospace" sx={{ minWidth: 160 }}>
                                                     {key}
                                                 </Typography>
-                                                <Tooltip title={String(selectedRow[key] ?? '')}>
+                                                <Tooltip title={renderSid(userMap, selectedRow[key] ?? '')}>
                                                     <Typography variant="body2" sx={{ wordBreak: 'break-all' }}>
-                                                        {selectedRow[key] === null ? '—' : String(selectedRow[key])}
+                                                        {selectedRow[key] === null ? '—' : renderSid(userMap, selectedRow[key])}
                                                     </Typography>
                                                 </Tooltip>
                                             </Stack>

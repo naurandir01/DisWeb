@@ -4,6 +4,7 @@ import * as React from 'react';
 import { useSessionStorageState } from '@toolpad/core';
 import { DataGrid, GridColDef, GridFilterModel, GridPaginationModel, GridRowModel, GridSortModel } from '@mui/x-data-grid';
 import API from '../api/axios'
+import { useUserMap, renderSid } from '../artefact/useUserMap';
 import { Box, Button, Card, CardContent, CardHeader, Chip, Grid, Stack, Tooltip, Typography } from '@mui/material';
 import { FilterAltOff } from '@mui/icons-material';
 
@@ -77,6 +78,7 @@ export default function ChronologieDataGrid(props: any){
     // FEATURE (source filter): same source as the chart above — applied
     // server-side in the Meilisearch filter expression.
     const selectedSource: string = props.selectedSource ?? ''
+    const userMap = useUserMap(selectedSource || undefined)
 
     const columns: GridColDef[] = [
         {
@@ -219,9 +221,9 @@ export default function ChronologieDataGrid(props: any){
                                                             fontFamily="monospace" sx={{ minWidth: 180 }}>
                                                     {key}
                                                 </Typography>
-                                                <Tooltip title={String(event[key] ?? '')}>
+                                                <Tooltip title={renderSid(userMap, event[key] ?? '')}>
                                                     <Typography variant="body2" sx={{ wordBreak: 'break-all' }}>
-                                                        {event[key] === null ? '—' : String(event[key])}
+                                                        {event[key] === null ? '—' : renderSid(userMap, event[key])}
                                                     </Typography>
                                                 </Tooltip>
                                             </Stack>

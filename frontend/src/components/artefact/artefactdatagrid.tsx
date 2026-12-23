@@ -9,6 +9,7 @@ import { CheckCircle,Error,MenuBook,NotStarted} from '@mui/icons-material';
 import { CircularProgress} from '@mui/material';
 import { artefactAPI } from '../api/api';
 import { useTaskStatus } from '../parametre/usetaskstatus';
+import { useUserMap, renderSid } from './useUserMap';
 import ViewColumnIcon from '@mui/icons-material/ViewColumn';
 import FilterListIcon from '@mui/icons-material/FilterList';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
@@ -171,6 +172,7 @@ export default function ArtefactDataGrid(props: any){
     }
 
     // Columns are generated once from the first page of results
+    const userMap = useUserMap(source?.id_source)
     React.useEffect(()=>{
         if (searchQuery.length > 0 && runOnce === false) {
             setColumns(
@@ -181,11 +183,18 @@ export default function ArtefactDataGrid(props: any){
                         headerName:humanizeHeader(key),   // FIX: raw keys as headers
                         flex:1,
                         minWidth:120,
+                        // FEATURE: resolve Windows SIDs (S-1-5-…) to account
+                        // names via the users-plugin records; unresolved SIDs
+                        // (and well-known ones) fall back to the raw value.
+                        renderCell: (params: any) => {
+                            const v = renderSid(userMap, params.row[key])
+                            return <Typography variant="body2" noWrap sx={{overflow:'hidden', textOverflow:'ellipsis'}}>{v}</Typography>
+                        },
                     }))
             )
             setRunOnce(true)
         }
-    }, [searchQuery, runOnce])
+    }, [searchQuery, runOnce, userMap])
 
     // Load artefacts with real debouncing + cancellation + error handling.
     // Previously: a zero-delay setTimeout wrapped the call (accidental

@@ -402,3 +402,53 @@ class AutoLaunchTests(TestCase):
             except Exception:
                 self.fail("autolaunch_plugins raised")
 
+
+class UserMapTests(TestCase):
+    """GET /sources/<id>/users/map — SID -> account name for the UI."""
+
+    def setUp(self):
+        self.admin = User.objects.create_user("um", password="x")
+        Profile.objects.create(user=self.admin, role="ADMIN")
+        self.case = Case.objects.create(case_name="UM")
+        self.src = Source.objects.create(source_name="d", source_case=self.case)
+
+    def _fake_index(self, docs):
+        idx = mock.MagicMock()
+        query = mock.MagicMock()
+        query.total = len(docs)
+        query.results = docs
+        idx.get_documents.return_value = query
+        return idx
+
+    def test_maps_windows_sids_only(self):
+        doc = lambda sid, name: {'sid': sid, 'name': name,
+                                 'source': str(self.src.id_source), 'plugin': 'users'}
+        # meili_records_to_dicts uses vars(res): results must be real objects
+        from types import SimpleNamespace
+        results = [SimpleNamespace(**doc('S-1-5-21-1-2-3-1001', 'alice')),
+                   SimpleNamespace(**doc('S-1-5-21-1-2-3-1002', 'bob')),
+                   SimpleNamespace(**doc(None, 'unixuser'))]
+        q = mock.MagicMock()
+        q.total = 3
+        q.results = results
+        idx = mock.MagicMock()
+        idx.get_documents.return_value = q
+        with mock.patch("source.views.Case.objects.get", return_value=self.case), \
+             mock.patch("source.views.get_index", return_value=idx):
+            res = _client_for(self.admin).get(
+                f"/api/sources/{self.src.id_source}/users/map")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json(), {
+            'S-1-5-21-1-2-3-1001': 'alice',
+            'S-1-5-21-1-2-3-1002': 'bob',
+        })
+
+    def test_requires_authentication(self):
+        res = APIClient().get(f"/api/sources/{self.src.id_source}/users/map")
+        self.assertIn(res.status_code, (401, 403))
+
+    def test_unknown_source_404(self):
+        from uuid import uuid4
+        res = _client_for(self.admin).get(f"/api/sources/{uuid4()}/users/map")
+        self.assertEqual(res.status_code, 404)
+
