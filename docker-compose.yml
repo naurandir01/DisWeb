@@ -8,11 +8,23 @@ services:
     image: rabbitmq:3-management
     container_name: disweb-rabbitmq
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
 
   disweb-redis:
     image: redis
     container_name: disweb-redis
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
 
   disweb-backend:
     build:
@@ -84,9 +96,6 @@ services:
     depends_on:
       - disweb-psql
       - disweb-redis
-    deploy:
-      mode: replicated
-      replicas: 1
 
   disweb-worker:
     image: disweb_backend:${APP_VERSION}
@@ -119,9 +128,6 @@ services:
     depends_on:
       disweb-rabbitmq:
         condition: service_healthy
-    deploy:
-      mode: replicated
-      replicas: 1
 
   disweb-beat:
     image: disweb_backend:${APP_VERSION}
@@ -200,6 +206,12 @@ services:
       - MEILI_NO_ANALYTICS=true
       - MEILI_EXPERIMENTAL_CONTAINS_FILTER=true
     #  - MEILI_EXPERIMENTAL_CHAT_COMPLETION=true
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null --header='Authorization: Bearer $$MEILI_MASTER_KEY' http://localhost:7700/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
 
   disweb-meilisearch-ui:
     # DEV ONLY: debugging UI for the Meili index. Not exposed in prod —
