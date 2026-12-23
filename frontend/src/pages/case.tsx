@@ -40,10 +40,14 @@ export default function CasPage() {
     try { return JSON.parse(currentCas || 'null') } catch { return null }
   }, [currentCas])
 
-  /** Open a source in the analysis page: the sources page derives its list
-   *  from the selected case in session, so just navigate there. */
-  const openSource = React.useCallback((_src: any) => {
-    navigate('/sources')
+  /** Select ONE source and open its analysis view directly: the chosen
+   *  source is stored in session so the artefacts page can focus it. */
+  const openSource = React.useCallback((src: any) => {
+    sessionStorage.setItem('selectedSource', JSON.stringify({
+      id_source: src.id_source,
+      source_name: src.source_name,
+    }))
+    navigate('/artefact')
   }, [navigate])
 
   const loadCases = React.useCallback(async () => {

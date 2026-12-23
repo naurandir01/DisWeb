@@ -11,6 +11,23 @@ export default function Artefacts(){
     const [listSources,setListSources] = useSessionStorageState('listsources','[]')
     const sources: any[] = listSources ? JSON.parse(listSources) : [];
 
+    // Focused source: set when arriving from a source card on the case page
+    // (sessionStorage 'selectedSource'). Only its accordion starts expanded.
+    const focusedId = React.useMemo(() => {
+        try {
+            const sel = JSON.parse(sessionStorage.getItem('selectedSource') || 'null')
+            if (sel?.id_source) {
+                sessionStorage.removeItem('selectedSource')   // one-shot: navigate, focus, forget
+                return sel.id_source
+            }
+        } catch { /* corrupt value — ignore */ }
+        return null
+    }, [])
+
+    const [expanded, setExpanded] = React.useState<string | false>(focusedId)
+    const isOpen = (id: string) => expanded === id
+    const toggle = (id: string) => setExpanded(e => (e === id ? false : id))
+
     return(
         <div style={{flex:0,border:0}} className='Artefact'>
             <PageContainer>
@@ -18,9 +35,13 @@ export default function Artefacts(){
                 {
                     sources.map((src: any)=>{
                         const isWindows = src.source_os === 'windows';
+                        const srcId = src.id_source ?? src.source_name
                         return(
                             <Grid key={'grid-'+src.source_name} size={12} >
-                                <Accordion >
+                                <Accordion
+                                    expanded={isOpen(srcId)}
+                                    onChange={() => toggle(srcId)}
+                                >
                                     <AccordionSummary expandIcon={<ExpandMore/>} sx={{alignItems:'center'}}>
                                         <Stack direction="row" spacing={1.5} alignItems="center" sx={{ml:0.5}}>
                                             {/* OS icon without button semantics (was a
