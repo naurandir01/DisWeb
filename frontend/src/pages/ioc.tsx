@@ -114,7 +114,10 @@ export default function IOC() {
     },
     {
       field: 'ioc_source', headerName: 'Extraction source', flex: 1,
-      valueGetter: (_v, row: any) => row.ioc_src ?? row.ioc_source ?? '-',
+      // Backend now returns ioc_src__source_name alongside the FK id;
+      // fall back to the raw id for rows fetched before this change.
+      valueGetter: (_v, row: any) =>
+        row.ioc_src__source_name ?? row.ioc_src ?? '-',
     },
     {
       field: 'actions', type: 'actions', getActions: (params: any) => [

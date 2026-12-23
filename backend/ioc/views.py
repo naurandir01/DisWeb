@@ -57,10 +57,10 @@ class IocCaseView(BaseApiView):
     def get(self, request, id_case):
         query = (
             IOC.objects.filter(ioc_case=id_case)
-            .select_related("ioc_type")
+            .select_related("ioc_type", "ioc_src")
             .values(
                 "id_ioc", "ioc_value", "ioc_type__ioctype_value",
-                "ioc_src", "ioc_case", "ioc_type",
+                "ioc_src", "ioc_src__source_name", "ioc_case", "ioc_type",
             )
         )
         return Response(list(query))
