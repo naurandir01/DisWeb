@@ -49,7 +49,15 @@ export default function Prefetch(props: any) {
     React.useEffect(() => {
         let active = true
         setLoading(true)
-        artefactAPI.getSourceArtefact(source.id_source, 'prefetch', null)
+        artefactAPI.getSourceArtefact(source.id_source, 'prefetch', {
+            params: {
+                // Same server-side filter as the generic grid — without it the
+                // request has no query string and the index ignores the plugin.
+                filter: `source = '${source.id_source}' AND plugin = 'prefetch'`,
+                offset: 0,
+                limit: 1000,
+            },
+        })
             .then(res => {
                 if (!active) return
                 setRows(res.data?.hits ?? [])
