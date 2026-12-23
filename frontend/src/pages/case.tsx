@@ -3,12 +3,14 @@
 import * as React from 'react';
 import { Alert, Box, Card, CardHeader, Chip, Grid, Stack, Typography } from '@mui/material';
 import { DataGrid, GridActionsCellItem, GridColDef, GridRowId } from '@mui/x-data-grid';
-import { Delete, Settings, IosShare } from '@mui/icons-material';
+import { Delete, Settings, IosShare, OpenInNew, Verified } from '@mui/icons-material';
+import { Tooltip, CardContent } from '@mui/material';
 import { useSessionStorageState, useNotifications, useDialogs, PageContainer } from '@toolpad/core';
+import { useNavigate } from 'react-router';
 import CustomToolBar from '../components/case/customtoolbarcase'
 import MeiliSettingsDialog from '../components/case/meilisettings';
 import StixExportDialog from '../components/case/stixexport';
-import { FaLinux, FaWindows } from 'react-icons/fa';
+import { FaLinux, FaWindows, FaApple } from 'react-icons/fa';
 import { caseAPI } from '../components/api/api';
 import useIsAdmin from '../components/api/useIsAdmin';
 
@@ -23,6 +25,8 @@ export default function CasPage() {
   const notifications = useNotifications()
   const dialogs = useDialogs()
   const [isAdmin] = useIsAdmin()
+  const navigate = useNavigate()
+
 
   const cases: any[] = React.useMemo(() => {
     try { return JSON.parse(listCas || '[]') } catch { return [] }
@@ -35,6 +39,12 @@ export default function CasPage() {
   const currentCaseObj: any = React.useMemo(() => {
     try { return JSON.parse(currentCas || 'null') } catch { return null }
   }, [currentCas])
+
+  /** Open a source in the analysis page: the sources page derives its list
+   *  from the selected case in session, so just navigate there. */
+  const openSource = React.useCallback((_src: any) => {
+    navigate('/sources')
+  }, [navigate])
 
   const loadCases = React.useCallback(async () => {
     setIsLoading(true); setError(null)
@@ -162,27 +172,72 @@ export default function CasPage() {
             />
           </div>
           {sources.length > 0 && (
-            <Stack sx={{mt: 2}} spacing={0.5}>
-              <Typography variant="caption" color="text.secondary">
-                Sources of the selected case
-              </Typography>
-              <Grid container rowSpacing={1} columnSpacing={{xs: 1, sm: 2, md: 2}}>
+            <Stack sx={{mt: 2}} spacing={1}>
+              <Stack direction="row" spacing={1} alignItems="center">
+                <Typography variant="subtitle2" sx={{fontWeight: 600}}>
+                  Sources of “{currentCaseObj?.case_name ?? 'selected case'}”
+                </Typography>
+                <Chip size="small" variant="outlined" label={sources.length}/>
+              </Stack>
+              <Grid container rowSpacing={1} columnSpacing={{xs: 1, sm: 1.5, md: 2}}>
                 {sources.map((src: any) => (
                   // FIX: missing key prop on the cards
-                  <Grid size={3} key={src.id_source ?? src.source_name}>
-                    <Card variant="outlined">
-                      <CardHeader
-                        avatar={src.source_os === 'linux'
-                            ? <FaLinux size={24} title="Linux"/>
-                            : <FaWindows size={24} title="Windows"/>}
-                        title={<Typography variant="body2">{src.source_name}</Typography>}
-                        subheader={
-                          <Stack direction="row" spacing={0.5} alignItems="center">
-                            {src.source_type && <Chip size="small" variant="outlined" label={String(src.source_type).toUpperCase()}/>}
-                            {src.source_version && <Typography variant="caption" color="text.secondary">{src.source_version}</Typography>}
-                          </Stack>
-                        }
-                      />
+                  <Grid size={{xs: 12, sm: 6, md: 4}} key={src.id_source ?? src.source_name}>
+                    <Card
+                      variant="outlined"
+                      onClick={() => openSource(src)}
+                      sx={{
+                        cursor: 'pointer',
+                        '&:hover': {borderColor: 'primary.main', bgcolor: 'action.hover'},
+                      }}
+                    >
+                      <CardContent sx={{pb: '12px !important'}}>
+                        <Stack direction="row" spacing={1.5} alignItems="center">
+                          <Box sx={{flexShrink: 0}}>
+                            {src.source_os === 'linux' && <FaLinux size={28} color="#3b82f6"/>}
+                            {src.source_os === 'macos' && <FaApple size={28} color="#111"/>}
+                            {src.source_os !== 'linux' && src.source_os !== 'macos' &&
+                              <FaWindows size={28} color="#0078d4"/>}
+                          </Box>
+                          <Box sx={{minWidth: 0, flexGrow: 1}}>
+                            <Typography variant="subtitle2" noWrap>
+                              {src.source_name ?? 'Unnamed source'}
+                            </Typography>
+                            <Stack direction="row" spacing={0.5} alignItems="center" useFlexGap>
+                              {src.source_type &&
+                                <Chip size="small" variant="outlined"
+                                      label={String(src.source_type).toUpperCase()}/>}
+                              {src.source_version &&
+                                <Typography variant="caption" color="text.secondary" noWrap>
+                                  {src.source_version}
+                                </Typography>}
+                            </Stack>
+                          </Box>
+                        </Stack>
+                        {/* Evidence path — truncated middle, tooltip for the full path */}
+                        <Tooltip title={src.source_path ?? ''}>
+                          <Typography variant="caption" color="text.disabled" noWrap
+                                      sx={{display: 'block', mt: 1}}>
+                            {src.source_path ?? '—'}
+                          </Typography>
+                        </Tooltip>
+                        {/* Integrity status: green check when verified, grey hint otherwise */}
+                        {src.source_hash_sha256
+                          ? (src.source_hash_verified_at
+                              ? <Stack direction="row" spacing={0.5} alignItems="center" sx={{mt: 0.5}}>
+                                  <Verified fontSize="inherit" color="success"
+                                            sx={{fontSize: 14}}/>
+                                  <Typography variant="caption" color="text.secondary">
+                                    sha256 verified
+                                  </Typography>
+                                </Stack>
+                              : <Stack direction="row" spacing={0.5} alignItems="center" sx={{mt: 0.5}}>
+                                  <Typography variant="caption" color="text.disabled">
+                                    sha256 recorded — not verified
+                                  </Typography>
+                                </Stack>)
+                          : null}
+                      </CardContent>
                     </Card>
                   </Grid>
                 ))}
