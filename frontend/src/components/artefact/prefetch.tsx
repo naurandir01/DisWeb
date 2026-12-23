@@ -121,7 +121,7 @@ export default function Prefetch(props: any) {
                         getRowId={(r: any) => r.id}
                         // NO autoHeight: it disables the virtualized scrolling.
                         // Fixed height with internal scroll instead.
-                        sx={{ height: 260 }}
+                        sx={{ height: 380 }}
                         hideFooter
                         density="compact"
                         showToolbar
