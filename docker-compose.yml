@@ -28,6 +28,7 @@ services:
     volumes:
       - $CASE_DIR:/mnt/cases:rw
       - "./backend/external:/backend/external:rw"
+      - "./logs/backend:/backend/logs"
     environment:
       - CELERY_BROKER_URL
       - SQLALCHEMY_DATABASE_URI
@@ -78,6 +79,8 @@ services:
       - FRONTEND_ORIGIN
       - MEILI_HOST
       - MEILI_MASTER_KEY
+    volumes:
+      - "./logs/websocket:/backend/logs"
     depends_on:
       - disweb-psql
       - disweb-redis
@@ -112,8 +115,10 @@ services:
     volumes:
       - $CASE_DIR:/mnt/cases:rw
       - "./backend/external:/backend/external:rw"
+      - "./logs/worker:/backend/logs"
     depends_on:
-      - disweb-rabbitmq
+      disweb-rabbitmq:
+        condition: service_healthy
     deploy:
       mode: replicated
       replicas: 1
@@ -139,9 +144,13 @@ services:
       - FRONTEND_ORIGIN
       - MEILI_HOST
       - MEILI_MASTER_KEY
+    volumes:
+      - "./logs/beat:/backend/logs"
     depends_on:
-      - disweb-rabbitmq
-      - disweb-psql
+      disweb-rabbitmq:
+        condition: service_healthy
+      disweb-psql:
+        condition: service_healthy
 
   disweb-psql:
     image: postgres:16-alpine

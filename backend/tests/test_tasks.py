@@ -297,6 +297,26 @@ class GetTaskOrLaunchTests(TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json()["task_type"], "hayabusa")
         self.assertEqual(res.json()["task_status"], t.task_status)
+        # Panel needs names, not only FK UUIDs
+        self.assertIn("case_name", res.json())
+        self.assertIn("source_name", res.json())
+
+    def test_task_api_status_filter(self):
+        from django.utils import timezone
+        _mk_task(status="PENDING")
+        _mk_task(status="FAILED")
+        ok = _mk_task(status="SUCCESS")
+        cli = _client_for(User.objects.create_user("qf", password="x"))
+        res = cli.get("/api/tasks/?status=pending,started")
+        self.assertEqual(res.status_code, 200)
+        statuses = {r["task_status"] for r in res.json()}
+        self.assertEqual(statuses, {"PENDING"})
+        res = cli.get("/api/tasks/?status=SUCCESS")
+        self.assertEqual([r["id_task"] for r in res.json()], [str(ok.id_task)])
+        # Bad status value just filters to nothing, not an error
+        res = cli.get("/api/tasks/?status=BOGUS")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json(), [])
 
 
 class RelaunchTests(TestCase):

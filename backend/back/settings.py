@@ -275,7 +275,10 @@ MEDIA_ROOT = os.path.join(BASE_DIR, "media/")
 MEDIA_URL = "/media/"
 
 # LOGGING: forensic-grade visibility. Errors and warnings go to stderr
-# (visible via docker logs), task lifecycle info included.
+# (visible via docker logs), task lifecycle info included. RELIABILITY:
+# a rotating file handler mirrors every record to ./logs/disweb.log so
+# an investigation into an incident does not depend on container stdout
+# retention (docker logs truncates by default).
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
@@ -290,9 +293,18 @@ LOGGING = {
             "class": "logging.StreamHandler",
             "formatter": "verbose",
         },
+        # Rotation: 20 MB x 5 files keeps ~100 MB of history on disk.
+        "rotating_file": {
+            "class": "logging.handlers.RotatingFileHandler",
+            "filename": os.path.join(BASE_DIR, "logs", "disweb.log"),
+            "maxBytes": 20 * 1024 * 1024,
+            "backupCount": 5,
+            "formatter": "verbose",
+            "delay": True,  # do not create the file until first log
+        },
     },
     "root": {
-        "handlers": ["console"],
+        "handlers": ["console", "rotating_file"],
         "level": "INFO",
     },
     "loggers": {
@@ -310,7 +322,7 @@ LOGGING = {
         "celery": {"level": "INFO"},
         "dissect": {"level": "WARNING"},
         # REALTIME: channels/daphne errors must surface (silent 500s otherwise)
-        "channels": {"level": "DEBUG"},
+        "channels": {"level": "INFO"},
         "daphne": {"level": "INFO"},
         "twisted": {"level": "WARNING"},
     },

@@ -16,6 +16,7 @@ import '../src/assets/App.css'
 import Yara from './pages/yara';
 import Audit from './pages/audit';
 import UsersPage from './pages/users';
+import TasksPage from './pages/tasks';
 
 const router = createBrowserRouter([
   {
@@ -60,6 +61,10 @@ const router = createBrowserRouter([
           {
             path: "/audit",
             Component: Audit,
+          },
+          {
+            path: '/tasks',
+            Component: TasksPage,
           },
           {
             path: '/users',

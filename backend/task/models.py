@@ -21,6 +21,8 @@ class Task(models.Model):
         return self.task_case.case_name +'/'+self.task_src.source_name+':'+self.task_type
 
     def to_dict(self):
+        # Include human-readable case/source names so the global Tasks
+        # panel does not need N lookups per row.
         return {
             "id_task": str(self.id_task),
             "task_type": self.task_type,
@@ -28,4 +30,6 @@ class Task(models.Model):
             "create": self.create.isoformat() if self.create else None,
             "task_case": str(self.task_case_id),
             "task_src": str(self.task_src_id),
+            "case_name": self.task_case.case_name if self.task_case_id else None,
+            "source_name": self.task_src.source_name if self.task_src_id else None,
         }

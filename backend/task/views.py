@@ -21,7 +21,13 @@ class TasksView(BaseApiView):
             limit = min(max(int(request.query_params.get("limit", "100")), 1), 500)
         except (TypeError, ValueError):
             return self.bad_request("limit must be an integer")
-        tasks = Task.objects.all().order_by("-create")[:limit]
+        tasks = Task.objects.all().order_by("-create")
+        status = request.query_params.get("status")
+        if status:
+            # ?status=PENDING,STARTED style filtering for the monitoring panel
+            wanted = [s.strip().upper() for s in status.split(",") if s.strip()]
+            tasks = tasks.filter(task_status__in=wanted)
+        tasks = tasks[:limit]
         return Response([t.to_dict() for t in tasks])
 
 

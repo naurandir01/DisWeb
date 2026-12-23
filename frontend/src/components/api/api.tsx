@@ -109,6 +109,9 @@ export const SID_RE = /\bS-1-\d+(?:-\d+)+\b/g
 
 export const taskAPI = {
     getSourceTask: (id_source:any,task_name:any) => api.get(`/sources/${id_source}/tasks/${task_name}`),
+    // Global task list (all sources/cases) — GET /api/tasks/?limit=200
+    getTasks: (limit = 200) => api.get(`/tasks/`, { params: { limit } }),
+    getTask: (id_task:any) => api.get(`/tasks/${id_task}/`),
 }
 
 export const fsAPI = {
