@@ -1,27 +1,30 @@
 services:
+  # SECURITY (prod): no infrastructure service (rabbitmq, redis, postgres,
+  # meilisearch) publishes a host port anymore — everything talks on the
+  # compose-internal network. Exposing 5432/6379/5672/7700 made the
+  # datastore reachable from the host network with default credentials.
+  # If you need one temporarily, add an override file (docker-compose.override.yml).
   disweb-rabbitmq:
     image: rabbitmq:3-management
     container_name: disweb-rabbitmq
-    ports:
-      - '5672:5672'
-      - '15672:15672'
+    restart: unless-stopped
 
   disweb-redis:
     image: redis
     container_name: disweb-redis
-    ports:
-    - '6379:6379'
+    restart: unless-stopped
 
   disweb-backend:
     build:
       context: backend
     container_name: disweb-backend
     image: disweb_backend:${APP_VERSION}
-    command: gunicorn back.wsgi --bind 0.0.0.0:5002 --timeout 10000 --worker-connections 1000 -w 4 -n disweb-back --log-level=debug
+    command: gunicorn back.wsgi --bind 0.0.0.0:5002 --timeout 10000 --worker-connections 1000 -w 4 -n disweb-back --log-level=info
     env_file:
       - .env
     ports:
       - "5002:5002"
+    restart: unless-stopped
     volumes:
       - $CASE_DIR:/mnt/cases:rw
       - "./backend/external:/backend/external:rw"
@@ -56,6 +59,7 @@ services:
     command: daphne -b 0.0.0.0 -p 5003 back.asgi:application
     env_file:
       - .env
+    restart: unless-stopped
 
     environment:
       - RUN_MIGRATIONS=false
@@ -88,6 +92,7 @@ services:
     command:  celery -A back.celery worker -l INFO --concurrency=5 --max-memory-per-child=1000000 --max-tasks-per-child=10
     env_file:
       - .env
+    restart: unless-stopped
     environment:
       - RUN_MIGRATIONS=false
       - CELERY_BROKER_URL
@@ -118,6 +123,7 @@ services:
     command: celery -A back.celery beat -l INFO
     env_file:
       - .env
+    restart: unless-stopped
     environment:
       - RUN_MIGRATIONS=false
       - CELERY_BROKER_URL
@@ -142,8 +148,6 @@ services:
     container_name: disweb-db
     command: postgres -c config_file=/etc/postgresql/postgresql.conf
 
-    ports:
-      - "5432:5432"
     env_file:
       - .env
     environment:
@@ -154,6 +158,7 @@ services:
     volumes:
       - disweb_data:/var/lib/postgresql/data
       - "./database/postgresql.conf:/etc/postgresql/postgresql.conf"
+    restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-postgres}"]
       interval: 5s
@@ -169,6 +174,7 @@ services:
       - "./frontend/nginx.conf:/etc/nginx/conf.d/default.conf"
     ports:
       - 80:80
+    restart: unless-stopped
     depends_on:
       - disweb-backend
 
@@ -177,10 +183,9 @@ services:
     container_name: disweb-meilisearch
     volumes:
       - meilidata:/meili_data
-    ports:
-      - "7700:7700"
     env_file:
       - .env
+    restart: unless-stopped
     environment:
       - MEILI_MASTER_KEY
       - MEILI_NO_ANALYTICS=true
@@ -188,10 +193,11 @@ services:
     #  - MEILI_EXPERIMENTAL_CHAT_COMPLETION=true
 
   disweb-meilisearch-ui:
+    # DEV ONLY: debugging UI for the Meili index. Not exposed in prod —
+    # it talks to the engine on the internal network and publishes no
+    # host port here; enable it with an override file if needed.
     image: eyeix/meilisearch-ui:latest
     container_name: disweb-meilisearch-ui
-    ports:
-      - "24900:24900"
     env_file:
       - .env
 

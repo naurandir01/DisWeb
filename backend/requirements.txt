@@ -26,7 +26,6 @@ sqlparse==0.5.3
 Werkzeug
 yara-python
 meilisearch
-drf-yasg
 channels
 channels-redis
 daphne

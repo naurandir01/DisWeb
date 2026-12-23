@@ -32,3 +32,6 @@ meili_data/
 .idea/
 *.tsbuildinfo
 backend/db.sqlite3
+
+# backups (make backup) — may contain evidence + credentials
+backups/

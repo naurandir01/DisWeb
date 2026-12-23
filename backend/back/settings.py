@@ -12,7 +12,7 @@ https://docs.djangoproject.com/en/5.1/ref/settings/
 
 from pathlib import Path
 from django.core.exceptions import ImproperlyConfigured
-from back.keyconfig import Database, CaseDirectory,Redis,CSRF,CeleryWorker
+from back.keyconfig import Database, CaseDirectory,Redis,CeleryWorker
 from datetime import timedelta
 import os
 
@@ -87,7 +87,10 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
-    "drf_yasg",
+    # SECURITY: drf_yasg (Swagger) dropped from INSTALLED_APPS — it exposes
+    # the full API cartography (routes, params, schemas) to anyone holding
+    # a valid token, which is exactly the recon an intruder wants. Nothing
+    # in the product consumes it; drop the dependency too if it stays out.
     'django_celery_results',
     'rest_framework',
     "rest_framework_simplejwt.token_blacklist",
@@ -140,13 +143,18 @@ CACHES = {
     }
 }
 
-# - CORS
-# SECURITY: explicit origin instead of allow-all. Set FRONTEND_ORIGIN in env.
-CORS_ALLOWED_ORIGINS = [
-    _os.environ.get("FRONTEND_ORIGIN", "http://localhost:5173"),
-]
+# - CORS / CSRF
+# SECURITY: explicit origin instead of allow-all. FRONTEND_ORIGIN is THE
+# single origin variable: it drives both CORS (browser fetches) and
+# CSRF_TRUSTED_ORIGINS (any origin-based check). Previously two different
+# env vars (FRONTEND_ORIGIN vs ORIGINS via keyconfig.CSRF) could disagree
+# in prod and produce a silent one-way breakage (CORS ok, CSRF rejected).
+_frontend_origin = _os.environ.get("FRONTEND_ORIGIN", "http://localhost:5173")
+CORS_ALLOWED_ORIGINS = [_frontend_origin]
 
-CORS_ALLOW_CREDENTIALS = True
+# JWT in the Authorization header: no credentialed cross-origin cookies,
+# the wide allow is not needed.
+CORS_ALLOW_CREDENTIALS = False
 
 CORS_ALLOW_METHODS = (
     "DELETE",
@@ -157,9 +165,7 @@ CORS_ALLOW_METHODS = (
     "PUT",
 )
 
-CSRF_TRUSTED_ORIGINS = [
-    CSRF.ORIGINS
-]
+CSRF_TRUSTED_ORIGINS = [_frontend_origin]
 
 ROOT_URLCONF = 'back.urls'
 
