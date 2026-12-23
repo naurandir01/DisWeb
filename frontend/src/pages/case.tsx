@@ -13,6 +13,7 @@ import StixExportDialog from '../components/case/stixexport';
 import { FaLinux, FaWindows, FaApple } from 'react-icons/fa';
 import { caseAPI } from '../components/api/api';
 import useIsAdmin from '../components/api/useIsAdmin';
+import { ResizableArea } from '../components/ui/resizablearea';
 
 export default function CasPage() {
   const [isLoading, setIsLoading] = React.useState(false)
@@ -163,17 +164,20 @@ export default function CasPage() {
             </Alert>
           )}
           <div style={{height: 'calc(100vh - 320px)', minHeight: 300}}>
-            <DataGrid
-              columns={case_colummn}
-              rows={cases}
-              getRowId={(row: any) => row.id_case}
-              onRowClick={onSelectCas}
-              loading={isLoading}
-              showToolbar
-              slotProps={{ toolbar: { showQuickFilter: true } }}
-              localeText={{ noRowsLabel: 'No case yet — create one to start an investigation' }}
-              initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
-            />
+            <ResizableArea defaultHeight={window.innerHeight - 360} storageKey="grid-case-height"
+                           ariaLabel="Resize the cases grid">
+              <DataGrid
+                columns={case_colummn}
+                rows={cases}
+                getRowId={(row: any) => row.id_case}
+                onRowClick={onSelectCas}
+                loading={isLoading}
+                showToolbar
+                slotProps={{ toolbar: { showQuickFilter: true } }}
+                localeText={{ noRowsLabel: 'No case yet — create one to start an investigation' }}
+                initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
+              />
+            </ResizableArea>
           </div>
           {sources.length > 0 && (
             <Stack sx={{mt: 2}} spacing={1}>

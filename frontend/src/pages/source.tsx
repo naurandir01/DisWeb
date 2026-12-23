@@ -10,6 +10,7 @@ import SourceCustomPlugins from '../components/source/sourceCustomPlugins';
 import SourcePlugins from '../components/source/sourcePlugins';
 import { sourceAPI, caseAPI } from '../components/api/api';
 import useIsAdmin from '../components/api/useIsAdmin';
+import { ResizableArea } from '../components/ui/resizablearea';
 
 export default function Sources() {
   const [currentCas] = useSessionStorageState('cas', '')
@@ -139,14 +140,17 @@ export default function Sources() {
           </Alert>
         )}
         <div style={{height: 'calc(100vh - 240px)', minHeight: 400}}>
-          <DataGrid columns={source_colummn} rows={sources}
-            getRowId={(row: any) => row.id_source}
-            loading={isLoading}
-            showToolbar
-            slotProps={{ toolbar: { showQuickFilter: true } }}
-            localeText={{ noRowsLabel: 'No source on this case yet — add one above' }}
-            initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
-          />
+          <ResizableArea defaultHeight={window.innerHeight - 280} storageKey="grid-source-height"
+                         ariaLabel="Resize the sources grid">
+            <DataGrid columns={source_colummn} rows={sources}
+              getRowId={(row: any) => row.id_source}
+              loading={isLoading}
+              showToolbar
+              slotProps={{ toolbar: { showQuickFilter: true } }}
+              localeText={{ noRowsLabel: 'No source on this case yet — add one above' }}
+              initialState={{ pagination: { paginationModel: { pageSize: 25 } } }}
+            />
+          </ResizableArea>
         </div>
       </PageContainer>
     </div>
