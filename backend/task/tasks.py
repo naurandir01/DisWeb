@@ -402,16 +402,24 @@ def source_regf(self, params):
 
 def _plugin_docs(ctx):
     """Generic plugin runner: stream the plugin's record generator."""
+    plugin_name = ctx.params['task_type']
+    # PREFETCH (compact mode): without --compact the plugin yields one record
+    # PER (run date x linked file) — the user-facing count explodes. Compact
+    # yields ONE record per prefetch entry with the aggregated fields the
+    # master/detail view needs (ts, filename, linkedfiles, runcount).
+    plugin_args = ctx.params.get('params')
+    if plugin_name == 'prefetch' and not any('--compact' in str(a) for a in (plugin_args or []) if a):
+        plugin_args = ['--compact']
     plugin_resultat = ctx.disk.run_plugin_generator(
         {
-            'name': ctx.params['task_type'],
-            'params': ctx.params.get('params'),
+            'name': plugin_name,
+            'params': plugin_args,
             'case': ctx.task_case.id_case,
             'source': ctx.task_src.id_source,
         }
     )
     for doc in plugin_resultat:
-        yield ctx.finalize_doc(doc, ctx.params['task_type'])
+        yield ctx.finalize_doc(doc, plugin_name)
 
 
 def _yara_docs(ctx):

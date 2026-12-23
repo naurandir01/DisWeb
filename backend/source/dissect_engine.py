@@ -1,5 +1,6 @@
 # backend/source/dissect_engine.py
 import logging
+import json
 import os
 import subprocess
 import threading
@@ -215,7 +216,14 @@ class DissectEngine:
         for (key, value) in rdict.items():
             if value != None:
                 if key != 'linkefiles':
-                    record_js[key.replace('_','')]=str(value)
+                    # Linked-file lists (compact prefetch) and other sequence
+                    # values: JSON-encode instead of str() — str(list) gives
+                    # Python repr garbage the UI cannot split back.
+                    if isinstance(value, (list, tuple, set)):
+                        record_js[key.replace('_','')]=json.dumps(
+                            [str(v) for v in value])
+                    else:
+                        record_js[key.replace('_','')]=str(value)
             else:
                 record_js[key.replace('_','')]="None_"
         # NOTE: no placeholder id here anymore. The task layer stamps a

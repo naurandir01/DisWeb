@@ -60,7 +60,16 @@ export default function Prefetch(props: any) {
         })
             .then(res => {
                 if (!active) return
-                setRows(res.data?.hits ?? [])
+                // Compact records arrive with linkedfiles as a JSON-encoded
+                // string (list serialization); decode defensively.
+                const hits = (res.data?.hits ?? []).map((h: any) => {
+                    if (typeof h.linkedfiles === 'string') {
+                        try { h.linkedfiles = JSON.parse(h.linkedfiles) } catch { h.linkedfiles = [] }
+                    }
+                    if (!Array.isArray(h.linkedfiles)) h.linkedfiles = []
+                    return h
+                })
+                setRows(hits)
                 setSelected(null)
             })
             .catch(() => active && setError('Failed to load prefetch records.'))
