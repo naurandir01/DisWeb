@@ -5,6 +5,7 @@ import { Alert, Box, Stack, Typography } from '@mui/material';
 import { DataGrid, GridColDef } from '@mui/x-data-grid';
 import { artefactAPI } from '../api/api';
 import { useTaskStatus } from '../parametre/usetaskstatus';
+import { ResizableArea } from '../ui/resizablearea';
 
 /**
  * Prefetch view (compact plugin shape).
@@ -80,22 +81,25 @@ export default function Prefetch(props: any) {
     return (
         <Stack spacing={1}>
             {error && <Alert severity="error" onClose={() => setError(null)}>{error}</Alert>}
-            <DataGrid
-                columns={MASTER_COLS}
-                rows={rows}
-                getRowId={(row: any) => row.id ?? `${row.prefetch}-${row.ts}`}
-                loading={loading}
-                onRowClick={(p) => setSelected(p.row)}
-                showToolbar
-                initialState={{
-                    sorting: { sortModel: [{ field: 'ts', sort: 'desc' }] },
-                    pagination: { paginationModel: { pageSize: 25 } },
-                }}
-                localeText={{ noRowsLabel: taskStatus === 'NOT FOUND'
-                    ? 'No data yet — click to launch the analysis'
-                    : 'No prefetch records' }}
-                sx={{ height: 380 }}
-            />
+            <ResizableArea defaultHeight={380} minHeight={160} storageKey="grid-prefetch-height"
+                           ariaLabel="Resize the prefetch grid">
+                <DataGrid
+                    columns={MASTER_COLS}
+                    rows={rows}
+                    getRowId={(row: any) => row.id ?? `${row.prefetch}-${row.ts}`}
+                    loading={loading}
+                    onRowClick={(p) => setSelected(p.row)}
+                    showToolbar
+                    initialState={{
+                        sorting: { sortModel: [{ field: 'ts', sort: 'desc' }] },
+                        pagination: { paginationModel: { pageSize: 25 } },
+                    }}
+                    localeText={{ noRowsLabel: taskStatus === 'NOT FOUND'
+                        ? 'No data yet — click to launch the analysis'
+                        : 'No prefetch records' }}
+                    sx={{ height: '100%' }}
+                />
+            </ResizableArea>
             {selected && (
                 <Box>
                     <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.5 }}>
