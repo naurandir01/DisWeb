@@ -493,18 +493,27 @@ class SourceCapaResults(BaseApiView):
         if file_path:
             plugin_f += f' AND filename = "{escape_filter_value(file_path)}"'
         try:
-            res = index.get_documents({
-                "filter": f"{source_f} AND {plugin_f}",
-                "q": q or None,
-                "offset": offset,
-                "limit": limit,
-            })
+            # get_documents() does NOT accept a search query `q`; full-text
+            # goes through search() (which supports filter) instead.
+            if q:
+                res = index.search(q, {
+                    "filter": f"{source_f} AND {plugin_f}",
+                    "offset": offset,
+                    "limit": limit,
+                })
+            else:
+                res = index.get_documents({
+                    "filter": f"{source_f} AND {plugin_f}",
+                    "offset": offset,
+                    "limit": limit,
+                })
         except Exception:
             logger.warning("capa results query failed for source %s",
                            id_source, exc_info=True)
             return Response({"total": 0, "hits": []})
 
         return Response({
-            "total": getattr(res, "total", 0),
+            # search() returns .estimatedTotalHits; get_documents() returns .total
+            "total": getattr(res, "total", None) or getattr(res, "estimatedTotalHits", 0),
             "hits": meili_records_to_dicts(res),
         })
