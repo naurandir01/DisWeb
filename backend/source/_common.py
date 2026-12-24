@@ -24,11 +24,16 @@ def get_source_or_404(view, id_source):
         return view.not_found()
 
 
-def get_task_or_launch(delay_fn, params, src):
+def get_task_or_launch(delay_fn, params, src, *, task_type=None):
     """FIX (bug #5): compare the FK to the Source *object*, not the raw UUID.
 
     Returns the task if it exists, otherwise launches `delay_fn` and
     returns the newly PENDING task.
+
+    `task_type` override: lets a caller store a MORE SPECIFIC task type in
+    the Task row (e.g. "capa:C:/path/to/file.exe") than the one in `params`
+    (plain "capa", what the registered task expects in its payload). Both
+    lookups and the row creation use the effective row type.
 
     FIX (task_case FK): `params["task_case"]` holds the case UUID as a
     STRING (required: the dict is JSON-serialized to Celery), but the
@@ -37,8 +42,9 @@ def get_task_or_launch(delay_fn, params, src):
     We take the Case straight from the already-loaded source — same object,
     zero extra query, source/case consistency guaranteed.
     """
+    row_type = task_type or params["task_type"]
     try:
-        existing = Task.objects.get(task_src=src, task_type=params["task_type"])
+        existing = Task.objects.get(task_src=src, task_type=row_type)
         return existing
     except Task.DoesNotExist:
         # FIX (id coherence): create the Task row FIRST with a known UUID,
@@ -53,7 +59,7 @@ def get_task_or_launch(delay_fn, params, src):
         with transaction.atomic():
             existing = (
                 Task.objects.select_for_update()
-                .filter(task_src=src, task_type=params["task_type"]).first()
+                .filter(task_src=src, task_type=row_type).first()
             )
             if existing is not None:
                 return existing
@@ -62,7 +68,7 @@ def get_task_or_launch(delay_fn, params, src):
                 id_task=task_id,
                 task_src=src,
                 task_case=src.source_case,
-                task_type=params["task_type"],
+                task_type=row_type,
                 task_status="PENDING",
             )
             task.save()

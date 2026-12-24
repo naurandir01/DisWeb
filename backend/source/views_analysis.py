@@ -440,8 +440,10 @@ class SourceCapaLaunch(BaseApiView):
         except Exception:
             return self.not_found("File not found in the evidence image")
 
-        # One capa task PER (source, file): the task_type keeps the path so
-        # the task panel can show which sample a run belongs to.
+        # One capa task PER (source, file): the task ROW carries
+        # "capa:<path>" (identification in the Tasks panel), while the
+        # params sent to the worker keep task_type='capa' (what the
+        # registered task and its finalize logic expect).
         task_type = f"capa:{file_path}"
         params = {
             "task_source": str(src.id_source),
