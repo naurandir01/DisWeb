@@ -118,6 +118,10 @@ export const taskAPI = {
         api.post(`/sources/${id_source}/capa/launch`, { file_path }),
     capaResults: (id_source:any, params?:{q?:string,file_path?:string,offset?:number,limit?:number}) =>
         api.get(`/sources/${id_source}/capa/results`, { params }),
+    // Raw capa JSON report for one sample (regenerated server-side)
+    capaReport: (id_source:any, file_path:string) =>
+        api.get(`/sources/${id_source}/capa/report`,
+                { params: { file_path }, responseType: 'blob' }),
 }
 
 export const fsAPI = {

@@ -14,8 +14,12 @@ import * as React from 'react';
 import {
   DataGrid, type GridColDef, type GridRenderCellParams,
 } from '@mui/x-data-grid';
-import { Box, Chip, Link, Tooltip, Typography } from '@mui/material';
+import {
+  Box, Chip, CircularProgress, IconButton, Link, Tooltip, Typography,
+} from '@mui/material';
+import DownloadIcon from '@mui/icons-material/Download';
 import { taskAPI } from '../api/api';
+import { useNotifications } from '@toolpad/core';
 import { ResizableArea } from '../ui/resizablearea';
 
 const ATTACK_URL = (tid: string) =>
@@ -62,6 +66,27 @@ export default function Capa(props: { source: any }) {
   const [total, setTotal] = React.useState(0);
   const [error, setError] = React.useState<string | null>(null);
   const [selected, setSelected] = React.useState<string | undefined>(undefined);
+  const [downloading, setDownloading] = React.useState<string | null>(null);
+  const notification = useNotifications();
+
+  const downloadReport = (filename: string) => {
+    if (downloading) return;
+    setDownloading(filename);
+    taskAPI.capaReport(source.id_source, filename)
+      .then((res: any) => {
+        const blob = new Blob([res.data], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `capa_${filename.split(/[\\/]/).pop() || 'report'}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+      })
+      .catch((e: any) => notification.show(
+        e?.response?.data?.detail || 'CAPA report download failed',
+        { severity: 'error', autoHideDuration: 6000 }))
+      .finally(() => setDownloading(null));
+  };
 
   React.useEffect(() => {
     if (!source) return;
@@ -158,6 +183,25 @@ export default function Capa(props: { source: any }) {
       field: 'ts', headerName: 'Sample mtime', width: 170, type: 'dateTime',
       valueFormatter: (v) => (v ? new Date(Number(v) * 1000).toLocaleString() : '—'),
     },
+    {
+      field: 'actions', headerName: '', width: 70, sortable: false, filterable: false,
+      renderCell: (p: GridRenderCellParams) => (
+        <Tooltip title="Download the raw CAPA JSON report">
+          <span>
+            <IconButton size="small"
+                        disabled={downloading !== null}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          downloadReport(p.row.filename);
+                        }}>
+              {downloading === p.row.filename
+                ? <CircularProgress size={18} />
+                : <DownloadIcon fontSize="small" />}
+            </IconButton>
+          </span>
+        </Tooltip>
+      ),
+    },
   ];
 
   const detectionColumns: GridColDef[] = [
@@ -226,8 +270,8 @@ export default function Capa(props: { source: any }) {
       {error && <Typography color="error" variant="caption" sx={{ px: 2 }}>{error}</Typography>}
 
       {/* Analysed programs (master) */}
-      <ResizableArea storageKey="grid-capa-programs-height" defaultHeight={220} minHeight={120}>
-        <Typography variant="subtitle2" sx={{ px: 1, pt: 0.5 }}>Analysed programs</Typography>
+      <Typography variant="subtitle2" sx={{ px: 1, pt: 0.5 }}>Analysed programs</Typography>
+      <ResizableArea storageKey="grid-capa-programs-height" defaultHeight={220} minHeight={220}>
         <DataGrid
           rows={programs}
           getRowId={(r) => r.filename}
@@ -248,10 +292,10 @@ export default function Capa(props: { source: any }) {
       </ResizableArea>
 
       {/* Detections for the selected program (detail) */}
-      <ResizableArea storageKey="grid-capa-detections-height" defaultHeight={380} minHeight={160}>
-        <Typography variant="subtitle2" sx={{ px: 1, pt: 0.5 }}>
-          Capabilities — {selected || 'select a program above'}
-        </Typography>
+      <Typography variant="subtitle2" sx={{ px: 1, pt: 0.5 }}>
+        Capabilities — {selected || 'select a program above'}
+      </Typography>
+      <ResizableArea storageKey="grid-capa-detections-height" defaultHeight={380} minHeight={380}>
         <DataGrid
           rows={detections}
           getRowId={(r) => r.id}

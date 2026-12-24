@@ -46,7 +46,7 @@ from source.views_analysis import (  # noqa: F401
     SourceHayabusa, SourceTimeline, SourceYara, SourceYaras,
     SourceRegistryRun, SourceArtefact, SourceTasks, SourceTasksStatus,
     SourceTask, SourceTaskRelaunch,
-    SourceCapaLaunch, SourceCapaResults,
+    SourceCapaLaunch, SourceCapaResults, SourceCapaReport,
 )
 from source.views_registry import (  # noqa: F401
     SourceRegistry, SourceRegistrySize, SourceRegistryKeys,

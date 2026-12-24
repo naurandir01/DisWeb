@@ -31,5 +31,6 @@ urlpatterns = [
     path('sources/<uuid:id_source>/hayabusa',views.SourceHayabusa.as_view(),name="get_source_hayabusa"),
     path('sources/<uuid:id_source>/capa/launch',views.SourceCapaLaunch.as_view(),name="post_source_capa_launch"),
     path('sources/<uuid:id_source>/capa/results',views.SourceCapaResults.as_view(),name="get_source_capa_results"),
+    path('sources/<uuid:id_source>/capa/report',views.SourceCapaReport.as_view(),name="get_source_capa_report"),
     path('sources/<uuid:id_source>/timeline',views.SourceTimeline.as_view(),name="get_source_timeline")
 ]
