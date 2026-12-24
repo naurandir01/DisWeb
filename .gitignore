@@ -39,3 +39,4 @@ backups/
 logs/
 backend/external/capa/test.json
 backend/external/capa/rules/
+backend/external/hayabusa/rules
