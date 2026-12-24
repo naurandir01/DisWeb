@@ -37,3 +37,5 @@ backend/db.sqlite3
 backups/
 # rotated app logs
 logs/
+backend/external/capa/test.json
+backend/external/capa/rules/
