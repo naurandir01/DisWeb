@@ -172,14 +172,19 @@ def run_analysis(pe_stream) -> dict:
             raise ValueError("empty sample")
 
         out_path = os.path.join(tmp_dir, "capa.json")
-        cmd = [CAPA_BINARY, "-q", "-j", "--rules", CAPA_RULES_DIR,
-               "-o", out_path, sample_path]
+        # NOTE: standalone capa v10 has no `-o/--output` flag: it prints the
+        # JSON document to stdout even in -q mode. Capture stdout instead.
+        cmd = [CAPA_BINARY, "-q", "-j", "--rules", CAPA_RULES_DIR, sample_path]
         proc = subprocess.run(cmd, shell=False, capture_output=True,
                               timeout=SUBPROCESS_TIMEOUT)
         if proc.returncode != 0:
             detail = proc.stderr.decode("utf-8", "ignore")[-2000:]
             raise RuntimeError(f"capa exited with {proc.returncode}: {detail}")
-        with open(out_path, "r", encoding="utf-8") as f:
-            return json.load(f)
+        stdout = proc.stdout.decode("utf-8", "ignore")
+        # Defensive: some builds prepend non-JSON chatter; locate the object.
+        start = stdout.find("{")
+        if start < 0:
+            raise RuntimeError("capa produced no JSON output")
+        return json.loads(stdout[start:])
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
