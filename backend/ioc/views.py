@@ -55,7 +55,13 @@ class IocsView(BaseApiView):
 
 class IocCaseView(BaseApiView):
     def get(self, request, id_case):
-        query = (
+        # Bounded listing like IocsView: a case accumulates IOCs over time.
+        try:
+            offset = max(0, int(request.query_params.get("offset", "0")))
+            limit = min(max(1, int(request.query_params.get("limit", "200"))), 1000)
+        except ValueError:
+            return self.bad_request("offset/limit must be integers")
+        base = (
             IOC.objects.filter(ioc_case=id_case)
             .select_related("ioc_type", "ioc_src")
             .values(
@@ -63,7 +69,12 @@ class IocCaseView(BaseApiView):
                 "ioc_src", "ioc_src__source_name", "ioc_case", "ioc_type",
             )
         )
-        return Response(list(query))
+        return Response({
+            "total": base.count(),
+            "offset": offset,
+            "limit": limit,
+            "rows": list(base.order_by("id_ioc")[offset : offset + limit]),
+        })
 
 
 class IocView(BaseApiView):
@@ -74,9 +85,20 @@ class IocView(BaseApiView):
         return Response(list(IOC.objects.filter(id_ioc=id_ioc).values()))
 
     def delete(self, request, id_ioc):
-        if not IOC.objects.filter(id_ioc=id_ioc).exists():
+        # Capture values BEFORE the delete for the audit trail.
+        row = IOC.objects.filter(id_ioc=id_ioc).first()
+        if row is None:
             return self.not_found("IOC not found")
-        IOC.objects.filter(id_ioc=id_ioc).delete()
+        detail = {
+            "case": str(row.ioc_case_id),
+            "type": row.ioc_type_id and row.ioc_type.ioctype_value,
+            "value": row.ioc_value,
+        }
+        row.delete()
+        audit_from_request(
+            AuditLog.Action.IOC_DELETE, request,
+            target=str(id_ioc), detail=detail,
+        )
         return Response({"detail": "IOC deleted"})
 
 

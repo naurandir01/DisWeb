@@ -8,6 +8,7 @@ import API from '../api/axios'
 import FileString from './filestring';
 import FileMetadata from './filemetadata';
 import FileDisplay from './filedisplay';
+import FileCapa from './filecapa';
 import { fsAPI } from '../api/api';
 
 function splitFile(file: string, taille: number){
@@ -38,6 +39,7 @@ export default function FileContent(props: any){
         {label:'STRING', value:'2'},
         {label:'METADATA', value:'3'},
         {label:'DISPLAY', value:'4'},
+        {label:'CAPA', value:'5'},
     ])
 
     React.useEffect(()=>{
@@ -127,6 +129,9 @@ export default function FileContent(props: any){
                 </TabPanel>
                 <TabPanel value={'4'} sx={{display: !hasFile || isLoading ? 'none' : undefined}}>
                     <FileDisplay file={props.currentFile} type={currentFileType} id_source={props.id_source}/>
+                </TabPanel>
+                <TabPanel value={'5'} sx={{display: !hasFile || isLoading ? 'none' : undefined}}>
+                    <FileCapa file={props.currentFile} id_source={props.id_source}/>
                 </TabPanel>
             </TabContext>
         </Box>

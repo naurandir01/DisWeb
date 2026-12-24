@@ -57,57 +57,27 @@ export default function DashboardPage() {
   const [error, setError] = React.useState<string | null>(null)
   const navigate = useNavigate()
 
+  // RELIABILITY: one consolidated loader instead of 4 near-identical effects;
+  // every failure now surfaces to the user (previously only the cases fetch
+  // did — sources/IOC-types/YARA errors were swallowed into console.error).
   React.useEffect(() => {
     let cancelled = false
-    const fetchData = async () => {
-      try {
-        const res = await caseAPI.getCases()
-        if (!cancelled) setListCas(JSON.stringify(res.data))
-      } catch (e) {
-        console.error("Error when getting the list of case", e)
-        if (!cancelled) setError("Could not load the list of cases.")
-      }
-    }
-    fetchData()
-    return () => { cancelled = true }
-  }, [])
-
-  React.useEffect(() => {
-    let cancelled = false
-    sourceAPI.getSources().then((res: any) => {
-      if (!cancelled) setListSources(JSON.stringify(res.data))
-    }).catch((e: any) => {
-      console.error("Error when getting the list of sources:", e)
-    })
-    return () => { cancelled = true }
-  }, [])
-
-  React.useEffect(() => {
-    let cancelled = false
-    const fetchData = async () => {
-      try {
-        const res = await iocAPI.getIOCtypes()
-        if (!cancelled) setListIocType(JSON.stringify(res.data))
-      } catch (e) {
-        console.error("Error when getting the list of IOC Type:", e)
-      }
-    }
-    fetchData()
-    return () => { cancelled = true }
-  }, [])
-
-  React.useEffect(() => {
-    let cancelled = false
-    const fetchData = async () => {
-      try {
-        const res = await yaraAPI.getYaraRules()
-        // BACKEND CONTRACT: pagination envelope {total, offset, limit, rows}.
-        if (!cancelled) setListYaraRules(JSON.stringify(res.data?.rows ?? []))
-      } catch (e) {
-        console.error("Error when getting the list of yara rule:", e)
-      }
-    }
-    fetchData()
+    const load = (p: Promise<any>, set: (v: any) => void, label: string) =>
+      p.then((res) => {
+        if (cancelled) return
+        set(JSON.stringify(res.data))
+      }).catch((e) => {
+        console.error(`Error when getting the ${label}:`, e)
+        if (!cancelled) setError(`Could not load the ${label}.`)
+      })
+    load(caseAPI.getCases(), setListCas, 'list of cases')
+    load(sourceAPI.getSources(), setListSources, 'list of sources')
+    load(iocAPI.getIOCtypes(), setListIocType, 'list of IOC types')
+    load(yaraAPI.getYaraRules().then((res: any) => ({
+      ...res,
+      // BACKEND CONTRACT: pagination envelope {total, offset, limit, rows}.
+      data: res.data?.rows ?? [],
+    })), setListYaraRules, 'list of YARA rules')
     return () => { cancelled = true }
   }, [])
 

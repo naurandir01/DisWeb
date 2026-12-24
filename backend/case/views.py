@@ -257,13 +257,11 @@ class CaseIOCView(BaseApiView):
 # Real timeline data flows through CaseTimelineCountView (aggregates),
 # CaseTimelineStartEnd/Size (SQL grid) and CaseTimelineView (Meilisearch grid).
 
-
 TIMELINE_ALLOWED_FIELDS = {
     "ts": "timeline_ts",
     "value": "timeline_value",
     "type": "timeline_type",
 }
-
 
 def _timeline_base_queryset(request, id_case):
     """Resolve the case and the base Timeline queryset for the request.
@@ -289,7 +287,6 @@ def _timeline_base_queryset(request, id_case):
         if source_id in source_ids:
             queryset = queryset.filter(timeline_src_id=source_id)
     return case, queryset
-
 
 def _apply_timerange(queryset, timerange):
     """Parse YYYY / YYYY-MM / YYYY-MM-DD / ...T HH [: MM] range filters.
@@ -324,7 +321,6 @@ def _apply_timerange(queryset, timerange):
         )
     return queryset
 
-
 class CaseTimelineStartEnd(BaseApiView):
     def get(self, request, id_case, start, end):
         try:
@@ -339,7 +335,6 @@ class CaseTimelineStartEnd(BaseApiView):
         # FIX (bug #11): whitelisted fields, negated operators via exclude()
         queryset = apply_grid_filters(queryset, request, TIMELINE_ALLOWED_FIELDS)
         return Response(list(queryset[int(start):int(end)].values()))
-
 
 class CaseTimelineSize(BaseApiView):
     def get(self, request, id_case):
@@ -356,7 +351,6 @@ class CaseTimelineSize(BaseApiView):
         # FIX: was len(list(queryset.values())) -> loaded all rows in memory
         return Response({"size": queryset.count()})
 
-
 class CaseTimelineViewMinMax(BaseApiView):
     def get(self, request, id_case):
         try:
@@ -370,12 +364,6 @@ class CaseTimelineViewMinMax(BaseApiView):
             "min": str(min_max["min"]),
             "max": str(min_max["max"]),
         })
-
-
-# CLEANUP: removed `CaseTimelineViewYears` — redundant with
-# CaseTimelineCountView, which now handles the empty-timestamp root view
-# (events grouped by year) through the same _grouped() helper.
-
 
 class CaseTimelineCountView(BaseApiView):
     # CLEANUP: absorbed the removed `CaseTimelineViewYears` class — the root

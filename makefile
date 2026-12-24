@@ -1,4 +1,9 @@
 THIS_FILE := $(lastword $(MAKEFILE_LIST))
+# Load CASE_DIR etc. from .env for host-side targets (backup/restore).
+# Compose-format lines ("VAR = x") are normalized.
+ifneq (,$(wildcard .env))
+CASE_DIR := $(shell grep -E '^CASE_DIR' .env | head -1 | cut -d= -f2 | tr -d "'\" ")
+endif
 .PHONY: all
 all : build up
 
@@ -36,12 +41,22 @@ BACKUP_TARGET := $(BACKUP_ROOT)/$(shell date +%Y%m%d-%H%M%S)
 .PHONY: backup
 backup:
 	@mkdir -p $(BACKUP_TARGET)
-	@echo "== Dumping Postgres..."
-	docker compose exec -T disweb-psql pg_dump -U $${POSTGRES_USER:-disweb} -d $${POSTGRES_DB:-disweb} -Fc > $(BACKUP_TARGET)/postgres.dump
-	@echo "== Snapshotting Meilisearch..."
-	docker compose exec -T disweb-meilisearch sh -c 'curl -s -X POST "http://localhost:7700/snapshots" -H "Authorization: Bearer $$MEILI_MASTER_KEY"' > $(BACKUP_TARGET)/meili_snapshot.json
-	@echo "== Archiving evidence ($(CASE_DIR))..."
-	tar czf $(BACKUP_TARGET)/cases.tar.gz -C $(CASE_DIR) .
+	@# Pull the needed vars straight out of .env (it uses docker-compose
+	@# spacing like "VAR = x" which is NOT valid shell, so no `source`).
+	@PGUSER=$$(grep -E '^POSTGRES_USER' .env | head -1 | cut -d= -f2 | tr -d "'\" ") ; \
+	PGDB=$$(grep -E '^POSTGRES_DB' .env | head -1 | cut -d= -f2 | tr -d "'\" ") ; \
+	MEILIKEY=$$(grep -E '^MEILI_MASTER_KEY' .env | head -1 | cut -d= -f2 | tr -d "'\" ") ; \
+	echo "== Dumping Postgres..." ; \
+	docker compose exec -T disweb-psql pg_dump -U "$$PGUSER" -d "$$PGDB" -Fc > $(BACKUP_TARGET)/postgres.dump ; \
+	echo "== Snapshotting Meilisearch..." ; \
+	docker compose exec -T disweb-meilisearch curl -s -X POST "http://localhost:7700/snapshots" -H "Authorization: Bearer $$MEILIKEY" > $(BACKUP_TARGET)/meili_snapshot.json ; \
+	grep -q '"taskUid"' $(BACKUP_TARGET)/meili_snapshot.json || { echo "ERROR: Meili snapshot request failed (check meili_snapshot.json)"; exit 1; } ; \
+	echo "== Archiving evidence ($(CASE_DIR))..." ; \
+	if [ -d "$(CASE_DIR)" ] && [ -n "$$(ls -A $(CASE_DIR) 2>/dev/null)" ]; then \
+		tar czf $(BACKUP_TARGET)/cases.tar.gz -C $(CASE_DIR) . ; \
+	else \
+		echo "SKIP: $(CASE_DIR) is empty or missing — no evidence archive written."; \
+	fi
 	@echo "Backup done: $(BACKUP_TARGET)"
 
 .PHONY: restore
@@ -49,7 +64,9 @@ restore:
 	@test -n "$(B)" || { echo "Usage: make restore B=./backups/<timestamp>"; exit 1; }
 	@test -f "$(B)/postgres.dump" || { echo "No postgres.dump in $(B)"; exit 1; }
 	@echo "== Restoring Postgres..."
-	docker compose exec -T disweb-psql pg_restore -U $${POSTGRES_USER:-disweb} -d $${POSTGRES_DB:-disweb} --clean --if-exists < $(B)/postgres.dump
+	@PGUSER=$$(grep -E '^POSTGRES_USER' .env | head -1 | cut -d= -f2 | tr -d "'\" ") ; \
+	PGDB=$$(grep -E '^POSTGRES_DB' .env | head -1 | cut -d= -f2 | tr -d "'\" ") ; \
+	docker compose exec -T disweb-psql pg_restore -U "$$PGUSER" -d "$$PGDB" --clean --if-exists < $(B)/postgres.dump
 	@if [ -f "$(B)/cases.tar.gz" ]; then \
 		echo "== Restoring evidence ($(CASE_DIR))..."; \
 		tar xzf $(B)/cases.tar.gz -C $(CASE_DIR); \

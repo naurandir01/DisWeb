@@ -16,7 +16,10 @@ import { artefactAPI } from '../api/api';
  */
 
 // Module-level cache: one fetch per source per page load, shared across
-// every component that renders SIDs (grids, detail panels).
+// every component that renders SIDs (grids, detail panels). Failed fetches
+// are NOT cached: a transient error (or the `users` plugin finishing after
+// the first fetch) must allow a retry on the next mount instead of sticking
+// to an empty map for the whole page load.
 const cache = new Map<string, Record<string, string>>()
 const inflight = new Map<string, Promise<Record<string, string>>>()
 
@@ -36,9 +39,11 @@ export function useUserMap(idSource: string | undefined | null) {
                 return m
             })
             .catch(() => {
-                // Graceful degradation: no users record yet -> raw SIDs
+                // Graceful degradation: no users record yet -> raw SIDs.
+                // Do NOT cache the failure: drop the inflight entry so a
+                // later mount retries (users plugin may have finished since).
+                inflight.delete(idSource)
                 const empty: Record<string, string> = {}
-                cache.set(idSource, empty)
                 return empty
             })
         inflight.set(idSource, p as Promise<Record<string, string>>)

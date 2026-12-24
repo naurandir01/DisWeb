@@ -192,7 +192,6 @@ class _TaskContext:
         normalize_ts(doc)
         return doc
 
-
 def _indexing_task(task_type: str, doc_producer, *, generate: bool = False):
     """Build (and register as shared_task) a CustomTask-backed Celery task.
 
@@ -210,7 +209,6 @@ def _indexing_task(task_type: str, doc_producer, *, generate: bool = False):
         return self.request.id
 
     return _task
-
 
 @shared_task(bind=True, base=CustomTask)
 def source_hayabusa(self, params):
@@ -245,11 +243,9 @@ def source_hayabusa(self, params):
     add_documents_chunked(_artefact_index(task_case), hayabusa_res)
     return self.request.id
 
-
 # ARCH: source_photorec stub REMOVED — it was an empty task (returned its
 # id, did nothing), never routed, never dispatched. Implement the real
 # photorec task here when the feature lands (pattern: source_plugin).
-
 
 def create_timeline_values(type, values):
     events = []
@@ -279,7 +275,6 @@ def create_timeline_values(type, values):
                 events.append({'timeline_ts': event['lastpasswordset'], 'timeline_value': event['username'], 'timeline_type': 'lastpasswordset', 'id': str(uuid.uuid4())})
                 events.append({'timeline_ts': event['lastincorrectlogin'], 'timeline_value': event['username'], 'timeline_type': 'lastincorrectlogin', 'id': str(uuid.uuid4())})
     return events
-
 
 @shared_task(bind=True, base=CustomTask)
 def source_timeline(self, params):
@@ -330,7 +325,6 @@ def source_timeline(self, params):
                 timelines[i : i + 5_000], batch_size=5_000
             )
     return self.request.id
-
 
 @shared_task(bind=True, base=CustomTask)
 def source_regf(self, params):
@@ -391,14 +385,12 @@ def source_regf(self, params):
     add_documents_chunked(index, regf_documents())
     return self.request.id
 
-
 # ARCH (#10): the three uniform "run engine -> produce docs -> stable id ->
 # chunked push" tasks are built by the _indexing_task factory; only their
 # DOC PRODUCTION differs. source_hayabusa / source_regf / source_timeline /
 # source_timeline_fs keep dedicated bodies (extra pipelines: hayabusa
 # binary, SQL writer, recursive walk) — forcing them into the factory
 # would hide their specifics behind flags.
-
 
 def _plugin_docs(ctx):
     """Generic plugin runner: stream the plugin's record generator."""
@@ -421,7 +413,6 @@ def _plugin_docs(ctx):
     for doc in plugin_resultat:
         yield ctx.finalize_doc(doc, plugin_name)
 
-
 def _yara_docs(ctx):
     task_yara = YaraRule.objects.get(id_yararule=ctx.params['yara_rule'])
     res = ctx.disk.run_plugin(
@@ -440,7 +431,6 @@ def _yara_docs(ctx):
                                        'yara', task_yara.id_yararule, doc)
         yield ctx.finalize_doc(doc, 'yara')
 
-
 def _directory_docs(ctx):
     directory_content = ctx.disk.get_directory_content(
         path=ctx.params['directory'], case=ctx.task_case.id_case,
@@ -449,11 +439,9 @@ def _directory_docs(ctx):
     for doc in directory_content:
         yield ctx.finalize_doc(doc, 'directory')
 
-
 source_plugin = _indexing_task("plugin", _plugin_docs, generate=True)
 source_yara = _indexing_task("yara", _yara_docs, generate=True)
 source_directory = _indexing_task("directory", _directory_docs)
-
 
 @shared_task(bind=True, base=CustomTask)
 def source_capa(self, params):
@@ -529,16 +517,14 @@ def source_capa(self, params):
         doc = {
             **base,
             'rule_name': rule_name,
-            'namespace': meta.get('capa/namespace') or '',
-            # capa v10 standalone JSON emits plain 'attack'/'mbc' keys; older
-            # capa-py reports used 'capa/att&ck'. Accept both.
+            'namespace': meta.get('namespace') or '',
             'attck': meta.get('attack') or meta.get('capa/att&ck') or [],
             'mbc': meta.get('mbc') or meta.get('capa/mbc') or [],
             'maec': meta.get('maec') or meta.get('capa/maec') or [],
-            'scope': meta.get('capa/scope') or '',
-            'authors': meta.get('capa/author') or '',
-            'examples': meta.get('capa/example') or [],
-            'lib': bool(meta.get('capa/lib', False)),
+            'scope': meta.get('scopes') or '',
+            'authors': meta.get('author') or '',
+            'examples': meta.get('example') or [],
+            'lib': bool(meta.get('lib', False)),
             'match_count': len(match.get('matches') or []),
             'matches_sample': match_locs[:20],
             # ts: PE last-write time when the FS layer exposes it, else epoch
@@ -552,7 +538,6 @@ def source_capa(self, params):
     # Sorting/searching on the frontend: make these sortable-able keys.
     add_documents_chunked(_artefact_index(task_case), docs)
     return self.request.id
-
 
 @shared_task(bind=True, base=CustomTask)
 def source_timeline_fs(self, params):

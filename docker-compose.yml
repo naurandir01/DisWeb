@@ -52,7 +52,6 @@ services:
       - CASE_DIR
       - REDIS_HOST
       - REDIS_PORT
-      # -- SECURITY (sprint 1) : consumed by back/settings.py
       - DJANGO_SECRET_KEY
       - DJANGO_DEBUG
       - DJANGO_ALLOWED_HOSTS
@@ -101,7 +100,7 @@ services:
     image: disweb_backend:${APP_VERSION}
     build:
       context: backend
-    command:  celery -A back.celery worker -l INFO --concurrency=5 --max-memory-per-child=1000000 --max-tasks-per-child=10
+    command:  celery -A back.celery worker -l INFO --concurrency=5 --max-memory-per-child=1000000 --max-tasks-per-child=10 -f /backend/logs/worker.log -l INFO
     env_file:
       - .env
     restart: unless-stopped
@@ -114,7 +113,6 @@ services:
       - POSTGRES_DB
       - POSTGRES_URL
       - CASE_DIR
-      # -- SECURITY (sprint 1) : consumed by back/settings.py
       - DJANGO_SECRET_KEY
       - DJANGO_DEBUG
       - DJANGO_ALLOWED_HOSTS
@@ -221,16 +219,6 @@ services:
     container_name: disweb-meilisearch-ui
     env_file:
       - .env
-
-  # disweb-es:
-  #   image: docker.elastic.co/elasticsearch/elasticsearch:${ES_VERSION}
-  #   container_name: disweb-es
-  #   ports:
-  #     - ${ES_PORT}:9200
-  #   environment:
-  #     - xpack.security.enabled='true'
-  #     - discovery.type=single-node
-  #     - ELASTIC_PASSWORD=${ES_PASSWORD}
 
 volumes:
   disweb_data:

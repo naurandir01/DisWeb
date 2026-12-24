@@ -33,7 +33,12 @@ interface Options {
 }
 
 export function useTaskStatus(sourceId: string, taskType: string, options?: Options) {
-    const { onDataReady, notifyReadyAtMount = false } = options ?? {}
+    const { notifyReadyAtMount = false } = options ?? {}
+    // RELIABILITY: keep the callback in a ref instead of effect deps — the
+    // initial-fetch effect no longer needs an eslint-disable and cannot go
+    // stale when a parent re-creates its callback each render.
+    const onDataReadyRef = React.useRef(options?.onDataReady)
+    onDataReadyRef.current = options?.onDataReady
 
     const [status, setStatus] = React.useState<TaskStatus>('NOT FOUND')
     const [wsUp, setWsUp] = React.useState(false)
@@ -49,9 +54,9 @@ export function useTaskStatus(sourceId: string, taskType: string, options?: Opti
     const fireReady = React.useCallback(() => {
         if (mountedRef.current && !readyFiredRef.current) {
             readyFiredRef.current = true
-            onDataReady?.()
+            onDataReadyRef.current?.()
         }
-    }, [onDataReady])
+    }, [])
 
     // -- 1. Initial fetch (re-run on reloadTick: after launching a task) --
     React.useEffect(() => {
@@ -64,14 +69,14 @@ export function useTaskStatus(sourceId: string, taskType: string, options?: Opti
                 setStatus(next)
                 if (notifyReadyAtMount && (next === 'SUCCESS' || next === 'FAILED')) {
                     readyFiredRef.current = true
-                    onDataReady?.()
+                    onDataReadyRef.current?.()
                 }
             } catch (e) {
                 console.error('Error fetching task ' + taskType, e)
             }
         })()
         return () => { cancelled = true }
-    }, [sourceId, taskType, reloadTick])   // eslint-disable-line react-hooks/exhaustive-deps
+    }, [sourceId, taskType, reloadTick])
 
     // -- 2. PUSH path: react to matching realtime events -------------------
     const onMessage = React.useCallback((msg: RealtimeMessage) => {
@@ -100,10 +105,16 @@ export function useTaskStatus(sourceId: string, taskType: string, options?: Opti
 
         let cancelled = false
         let timer: ReturnType<typeof setTimeout>
+        // RELIABILITY: exponential backoff on consecutive errors (1s→16s max)
+        // so a network blip or backend outage doesn't hammer the API every 5s
+        // forever; reset to the normal cadence on a successful fetch.
+        let failures = 0
+        const delay = () => Math.min(5000, 1000 * 2 ** failures)
         const tick = async () => {
             try {
                 const res = await taskAPI.getSourceTask(sourceId, taskType)
                 if (cancelled) return
+                failures = 0
                 const next: TaskStatus = res.data.task_status ?? 'NOT FOUND'
                 setStatus(next)
                 if (next === 'SUCCESS' || next === 'FAILED') {
@@ -112,8 +123,9 @@ export function useTaskStatus(sourceId: string, taskType: string, options?: Opti
                 }
             } catch (e) {
                 console.error('Error polling task ' + taskType, e)
+                failures = Math.min(failures + 1, 4)
             }
-            if (!cancelled) timer = setTimeout(tick, 5000)
+            if (!cancelled) timer = setTimeout(tick, delay())
         }
         timer = setTimeout(tick, 1000)
         return () => { cancelled = true; clearTimeout(timer) }

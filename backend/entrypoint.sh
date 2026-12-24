@@ -27,15 +27,16 @@ conn.close()
 done
 echo "PostgreSQL is ready (after $((attempt*2))s)."
 
-echo "Making migrations and migrating the database."
+echo "Migrating the database."
 # ONLY the backend container runs migrations. Worker and beat containers
-# share this image/entrypoint and used to run makemigrations+migrate
-# CONCURRENTLY with the backend — racing on file generation and creating
-# duplicate PostgreSQL types (pg_type UniqueViolation) on cold starts.
+# share this image/entrypoint and used to run migrate CONCURRENTLY —
+# racing and creating duplicate PostgreSQL types (pg_type UniqueViolation)
+# on cold starts. NOTE: `makemigrations` is deliberately NOT run here:
+# migrations are committed artifacts (verified by `makemigrations --check`
+# in CI); synthesizing schema changes at boot risks divergent deployments.
 if [ "$RUN_MIGRATIONS" = "false" ]; then
     echo "RUN_MIGRATIONS=false — skipping migrations (another container owns them)."
 else
-    python manage.py makemigrations --noinput
     python manage.py migrate --noinput
     python manage.py collectstatic --noinput
     python manage.py initadmin

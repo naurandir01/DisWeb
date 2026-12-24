@@ -88,16 +88,26 @@ def build_filter_kwargs(field, operator, value, allowed_fields):
 
 
 def apply_grid_filters(queryset, request, allowed_fields):
-    """Apply DataGrid filter/sort params from the request to a queryset."""
-    filter_field = request.query_params.get("filtermodel[0][field]")
-    filter_operator = request.query_params.get("filtermodel[0][operator]")
-    filter_value = request.query_params.get("filtermodel[0][value]")
+    """Apply DataGrid filter/sort params from the request to a queryset.
 
-    if filter_field:
+    The MUI DataGrid gridFilterModel is a LIST of filter items; every
+    filtermodel[i] slot present in the query string is applied (AND).
+    Previously only filtermodel[0] was read and extra filters were
+    silently ignored, showing wrong results to analysts.
+    """
+    i = 0
+    while True:
+        prefix = f"filtermodel[{i}]"
+        filter_field = request.query_params.get(f"{prefix}[field]")
+        if not filter_field and not request.query_params.get(f"{prefix}[operator]"):
+            break
+        filter_operator = request.query_params.get(f"{prefix}[operator]") or ""
+        filter_value = request.query_params.get(f"{prefix}[value]")
         kwargs, negated = build_filter_kwargs(
-            filter_field, filter_operator or "", filter_value, allowed_fields
+            filter_field, filter_operator, filter_value, allowed_fields
         )
         queryset = queryset.exclude(**kwargs) if negated else queryset.filter(**kwargs)
+        i += 1
 
     sort_field = request.query_params.get("sortingmodel[0][field]")
     sort_order = request.query_params.get("sortingmodel[0][sort]") or "asc"
