@@ -530,9 +530,11 @@ def source_capa(self, params):
             **base,
             'rule_name': rule_name,
             'namespace': meta.get('capa/namespace') or '',
-            'attck': meta.get('capa/att&ck') or [],
-            'mbc': meta.get('capa/mbc') or [],
-            'maec': meta.get('capa/maec') or [],
+            # capa v10 standalone JSON emits plain 'attack'/'mbc' keys; older
+            # capa-py reports used 'capa/att&ck'. Accept both.
+            'attck': meta.get('attack') or meta.get('capa/att&ck') or [],
+            'mbc': meta.get('mbc') or meta.get('capa/mbc') or [],
+            'maec': meta.get('maec') or meta.get('capa/maec') or [],
             'scope': meta.get('capa/scope') or '',
             'authors': meta.get('capa/author') or '',
             'examples': meta.get('capa/example') or [],
