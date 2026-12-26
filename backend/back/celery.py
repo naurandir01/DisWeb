@@ -24,6 +24,13 @@ app.conf.beat_schedule = {
         "task": "back.tasks.reconcile_tasks",
         "schedule": 60 * 60,
     },
+    # RETENTION: janitor destroying Meili indexes/docs of deleted cases or
+    # sources whose purge failed while the engine was unreachable (deleted
+    # evidence staying searchable). Cheap no-op when everything is clean.
+    "reconcile-meili-orphans": {
+        "task": "back.tasks.reconcile_meili",
+        "schedule": 24 * 60 * 60,
+    },
 }
 app.autodiscover_tasks()
 

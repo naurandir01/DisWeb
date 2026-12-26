@@ -288,38 +288,96 @@ def _timeline_base_queryset(request, id_case):
             queryset = queryset.filter(timeline_src_id=source_id)
     return case, queryset
 
-def _apply_timerange(queryset, timerange):
-    """Parse YYYY / YYYY-MM / YYYY-MM-DD / ...T HH [: MM] range filters.
+def _timerange_bounds(timerange):
+    """Convert a YYYY / YYYY-MM / YYYY-MM-DD[T HH[: MM]] filter into
+    [start, end) aware-UTC bounds on timeline_ts.
 
-    FIX: rewritten with named groups instead of chained split() calls —
-    same behaviour, no crash on unexpected input.
+    PERF: the former per-component lookups (timeline_ts__year=__month=__day=…)
+    compile to EXTRACT(...) predicates that PostgreSQL cannot match against
+    the timeline_ts index; a half-open range uses it directly. Returns None
+    when the string is not a recognised timerange (caller keeps the queryset
+    unfiltered, same behaviour as before).
+
+    TZ: bounds are produced as AWARE UTC datetimes so they stay correct even
+    if TIME_ZONE stops being UTC — the buckets built with DB-side Extract()
+    also operate on stored (UTC) timestamps.
     """
+    from datetime import datetime as dt, timedelta, timezone as tz
+
+    def fmt(start, delta):
+        e = start + delta
+        return (start.replace(tzinfo=tz.utc).isoformat(),
+                e.replace(tzinfo=tz.utc).isoformat())
     m = re.match(r"^(\d{4})$", timerange)
     if m:
-        return queryset.filter(timeline_ts__year=m.group(1))
+        y = int(m.group(1))
+        try:
+            start = dt(y, 1, 1)
+            end = dt(y + 1, 1, 1)
+        except ValueError:
+            return None
+        return (start.replace(tzinfo=tz.utc).isoformat(),
+                end.replace(tzinfo=tz.utc).isoformat())
     m = re.match(r"^(\d{4})-(\d{2})$", timerange)
     if m:
-        return queryset.filter(timeline_ts__year=m.group(1), timeline_ts__month=m.group(2))
+        y, mo = int(m.group(1)), int(m.group(2))
+        if not 1 <= mo <= 12:
+            return None
+        ny, nmo = (y + 1, 1) if mo == 12 else (y, mo + 1)
+        try:
+            start = dt(y, mo, 1)
+        except ValueError:
+            return None
+        return fmt(start, dt(ny, nmo, 1) - start)
     m = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", timerange)
     if m:
-        return queryset.filter(
-            timeline_ts__year=m.group(1), timeline_ts__month=m.group(2),
-            timeline_ts__day=m.group(3),
-        )
+        y, mo, d = map(int, m.groups())
+        try:
+            start = dt(y, mo, d)
+        except ValueError:
+            return None
+        return fmt(start, timedelta(days=1))
     m = re.match(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2})$", timerange)
     if m:
-        return queryset.filter(
-            timeline_ts__year=m.group(1), timeline_ts__month=m.group(2),
-            timeline_ts__day=m.group(3), timeline_ts__hour=m.group(4),
-        )
+        y, mo, d, h = map(int, m.groups())
+        if h > 23:
+            return None
+        try:
+            start = dt(y, mo, d, h)
+        except ValueError:
+            return None
+        return fmt(start, timedelta(hours=1))
     m = re.match(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$", timerange)
     if m:
-        return queryset.filter(
-            timeline_ts__year=m.group(1), timeline_ts__month=m.group(2),
-            timeline_ts__day=m.group(3), timeline_ts__hour=m.group(4),
-            timeline_ts__minute=m.group(5),
-        )
-    return queryset
+        y, mo, d, h, mi = map(int, m.groups())
+        try:
+            start = dt(y, mo, d, h, mi)
+        except ValueError:
+            return None
+        return fmt(start, timedelta(minutes=1))
+    return None
+
+
+def _next_day(y, mo, d):
+    import datetime as _dt
+    nd = _dt.date(y, mo, d) + _dt.timedelta(days=1)
+    return nd.year, nd.month, nd.day
+
+
+def _apply_timerange(queryset, timerange):
+    """Filter by a YYYY/YYYY-MM/YYYY-MM-DD[T HH[:MM]] window on timeline_ts.
+
+    PERF: implemented as a half-open ts range (>= start AND < end) so the
+    timeline_ts index is actually used — the per-component lookups compiled
+    to EXTRACT(...) predicates that PostgreSQL could not match to any index.
+    Same accepted grammar as before; unrecognised input leaves the queryset
+    untouched (previous behaviour).
+    """
+    bounds = _timerange_bounds(timerange)
+    if bounds is None:
+        return queryset
+    lo, hi = bounds
+    return queryset.filter(timeline_ts__gte=lo, timeline_ts__lt=hi)
 
 class CaseTimelineStartEnd(BaseApiView):
     def get(self, request, id_case, start, end):
@@ -418,34 +476,34 @@ class CaseTimelineCountView(BaseApiView):
         return events
 
     # NOTE (source filter): these helpers receive an ALREADY-FILTERED
-    # queryset (case + optional ?source=...) — they only add the
-    # date-part restriction of the current drill-down level.
+    # queryset (case + optional ?source=...) — they only add the date-part
+    # restriction of the current drill-down level, expressed as a HALF-OPEN
+    # RANGE on timeline_ts (index-friendly; the former __year/__month/…
+    # lookups compiled to EXTRACT predicates PostgreSQL could not index).
     def get_event_by_year(self, qs, year):
-        return self._grouped(qs.filter(timeline_ts__year=year), ExtractMonth, f"{year}-")
+        lo, hi = _timerange_bounds(year)
+        return self._grouped(qs.filter(timeline_ts__gte=lo, timeline_ts__lt=hi),
+                             ExtractMonth, f"{year}-")
 
     def get_event_by_month(self, qs, year, month):
-        return self._grouped(
-            qs.filter(timeline_ts__year=year, timeline_ts__month=month),
-            ExtractDay, f"{year}-{month}-")
+        lo, hi = _timerange_bounds(f"{year}-{month}")
+        return self._grouped(qs.filter(timeline_ts__gte=lo, timeline_ts__lt=hi),
+                             ExtractDay, f"{year}-{month}-")
 
     def get_event_by_day(self, qs, year, month, day):
-        return self._grouped(
-            qs.filter(timeline_ts__year=year, timeline_ts__month=month,
-                      timeline_ts__day=day),
-            ExtractHour, f"{year}-{month}-{day}T")
+        lo, hi = _timerange_bounds(f"{year}-{month}-{day}")
+        return self._grouped(qs.filter(timeline_ts__gte=lo, timeline_ts__lt=hi),
+                             ExtractHour, f"{year}-{month}-{day}T")
 
     def get_event_by_hour(self, qs, year, month, day, hour):
-        return self._grouped(
-            qs.filter(timeline_ts__year=year, timeline_ts__month=month,
-                      timeline_ts__day=day, timeline_ts__hour=hour),
-            ExtractMinute, f"{year}-{month}-{day}T{hour}:")
+        lo, hi = _timerange_bounds(f"{year}-{month}-{day}T{hour}")
+        return self._grouped(qs.filter(timeline_ts__gte=lo, timeline_ts__lt=hi),
+                             ExtractMinute, f"{year}-{month}-{day}T{hour}:")
 
     def get_event_by_minute(self, qs, year, month, day, hour, minute):
-        return self._grouped(
-            qs.filter(timeline_ts__year=year, timeline_ts__month=month,
-                      timeline_ts__day=day, timeline_ts__hour=hour,
-                      timeline_ts__minute=minute),
-            ExtractSecond, f"{year}-{month}-{day}T{hour}:{minute}:")
+        lo, hi = _timerange_bounds(f"{year}-{month}-{day}T{hour}:{minute}")
+        return self._grouped(qs.filter(timeline_ts__gte=lo, timeline_ts__lt=hi),
+                             ExtractSecond, f"{year}-{month}-{day}T{hour}:{minute}:")
 
 
 class CaseTimelineView(BaseApiView):
@@ -455,19 +513,22 @@ class CaseTimelineView(BaseApiView):
         except (Case.DoesNotExist, ValueError):
             return self.not_found()
         filter_param = request.query_params.get("filter")
-        offset = request.query_params.get("offset", "0")
-        limit = request.query_params.get("limit", "100")
+        try:
+            offset = max(0, int(request.query_params.get("offset", "0")))
+            limit = min(max(1, int(request.query_params.get("limit", "100"))), 1000)
+        except ValueError:
+            return self.bad_request("offset/limit must be integers")
         sort = request.query_params.get("sort", "")
 
-        index = get_index(case)
-
-        params = { "filter": filter_param, "offset": int(offset), "limit": int(limit) }
+        params = { "filter": filter_param, "offset": offset, "limit": limit }
         if sort:
             params["sort"] = [sort]
 
-        # Self-healing wrapper: repairs stale filterableAttributes
-        # (invalid_document_filter) transparently instead of surfacing a 400
-        query = index.get_documents(params)
+        # Self-healing wrapper (query_documents, the codebase standard):
+        # repairs stale filterableAttributes (invalid_document_filter)
+        # transparently instead of surfacing a 400. The former direct
+        # index.get_documents() skipped that repair.
+        query = query_documents(case, params)
         return Response({
             "total": query.total,
             "hits": [vars(res) for res in query.results],

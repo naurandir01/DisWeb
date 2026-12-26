@@ -15,7 +15,20 @@ class Task(models.Model):
     task_case = models.ForeignKey(Case,editable=True,on_delete=models.PROTECT)
     task_src = models.ForeignKey(Source,editable=True,on_delete=models.PROTECT)
     task_type = models.TextField(null=True)
-    task_status = models.CharField(max_length=250,null=True)
+    # PERF: composite (status, create) serves the /tasks monitor queries
+    # (ORDER BY create DESC filtered by task_status IN (...)) and
+    # (status, type) serves the per-source task-status lookups. The plain
+    # index on (create) covers the default unfiltered listing — the
+    # composites lead on task_status, so a standalone task_status db_index
+    # would be redundant and was dropped.
+    task_status = models.CharField(max_length=250, null=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["create"]),
+            models.Index(fields=["task_status", "create"]),
+            models.Index(fields=["task_status", "task_type"]),
+        ]
     
     def __str__(self):
         return self.task_case.case_name +'/'+self.task_src.source_name+':'+self.task_type

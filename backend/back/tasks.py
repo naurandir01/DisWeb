@@ -20,3 +20,15 @@ def reconcile_tasks():
     except Exception:
         logger.exception("reconcile_tasks sweep failed")
         raise
+
+
+@shared_task
+def reconcile_meili():
+    """Daily janitor: destroy Meili indexes/docs of deleted cases/sources
+    whose purge failed while the engine was unreachable (deleted evidence
+    staying searchable). Failures are logged, not raised — the next run
+    retries."""
+    try:
+        management.call_command("reconcile_meili")
+    except Exception:
+        logger.exception("reconcile_meili sweep failed")

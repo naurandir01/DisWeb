@@ -33,5 +33,11 @@ class Timeline(models.Model):
     timeline_value = models.CharField(max_length=500)
     timeline_type = models.CharField(max_length=500)
 
+    class Meta:
+        # PERF: the timeline grid and drill-down aggregates always filter by
+        # case and then slice/order on ts; the composite serves
+        # WHERE timeline_case = ? ORDER BY timeline_ts directly.
+        indexes = [models.Index(fields=["timeline_case", "timeline_ts"])]
+
     def __str__(self):
         return self.timeline_value
